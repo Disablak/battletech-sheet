@@ -10,7 +10,7 @@
 <title>Mech Tracker</title>
 <style>
   :root { --bg:#16181d; --card:#22252d; --line:#343844; --fg:#e8e8ea; --dim:#8b8f9a; --acc:#f0a020; --bad:#e5484d; --ok:#46a758; }
-  * { box-sizing:border-box; -webkit-tap-highlight-color:transparent; }
+  * { box-sizing:border-box; -webkit-tap-highlight-color:transparent; touch-action:manipulation; }  /* no double-tap zoom on fast taps; pinch still works */
   body { margin:0; background:var(--bg); color:var(--fg); font:16px/1.35 system-ui,-apple-system,sans-serif; padding-bottom:env(safe-area-inset-bottom); }
   main { max-width:640px; margin:0 auto; padding:0 10px 40px; }
   header { position:sticky; top:0; z-index:5; background:var(--bg); padding:calc(8px + env(safe-area-inset-top)) 10px 8px; display:flex; gap:8px; align-items:center; border-bottom:1px solid var(--line); }
