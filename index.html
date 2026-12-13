@@ -59,6 +59,7 @@
   .slots { margin-top:8px; display:grid; gap:4px; }
   .slot { display:flex; align-items:center; gap:8px; min-height:40px; padding:0 10px; border-radius:8px; background:var(--bg); border:1px solid var(--line); }
   .slot.hit { text-decoration:line-through; color:var(--bad); border-color:var(--bad); }
+  tr.dead td { text-decoration:line-through; color:var(--bad); }
   .slot.empty { color:var(--dim); }
   .slot .n { flex:1; }
   .slot button { min-height:34px; min-width:38px; }
@@ -266,8 +267,8 @@ const weaponStats = (m, name) => {
   return WEAPONS[a + name] || WEAPONS[b + name];
 };
 
-function weaponRows(m) {
-  const groups = new Map();
+function weaponRows(u) {
+  const m = u.m, groups = new Map();
   for (const w of m.weapons) groups.set(w, (groups.get(w) || 0) + 1);
   return [...groups].map(([w, n]) => {
     const i = w.lastIndexOf(','), loc = w.slice(i + 1).trim(), raw = w.slice(0, i).trim();
@@ -275,7 +276,10 @@ function weaponRows(m) {
     const s = weaponStats(m, name) || ['—', '—', '—', '—', '—', '—'], code = LOC_CODE[loc];
     // ponytail: rear-mounted if any slot in that location is "<name> (R)"; wrong only for front+rear pairs of one weapon
     const rear = (m.slots[code] || []).includes(name + ' (R)') ? ' (R)' : '';
-    return `<tr><td>${n}</td><td>${esc(raw)}${rear}</td><td>${code || esc(loc)}</td>${s.map(v => `<td>${esc(v)}</td>`).join('')}</tr>`;
+    // a weapon is destroyed when any of its crit slots is hit or a location it sits in is destroyed
+    const dead = (m.wcrit?.[w] || []).filter(sl => sl.some(([l, i]) => u.hits[l]?.[i] || u.is[l] === 0)).length
+      || (u.is[code] === 0 ? n : 0);
+    return `<tr class="${dead === n ? 'dead' : ''}"><td>${n}</td><td>${esc(raw)}${rear}${dead && dead < n ? ` <span class="heat-hot">· ${dead} destroyed</span>` : ''}</td><td>${code || esc(loc)}</td>${s.map(v => `<td>${esc(v)}</td>`).join('')}</tr>`;
   }).join('');
 }
 
@@ -530,7 +534,7 @@ function mechData(u) {
   </div>
   <div class="card"><h2>Weapons &amp; Equipment Inventory</h2>
     <table class="weap" style="margin-top:6px"><thead><tr><th>Qty</th><th>Type</th><th>Loc</th><th>Ht</th><th>Dmg</th><th>Min</th><th>S</th><th>M</th><th>L</th></tr></thead>
-      <tbody>${weaponRows(m) || '<tr><td colspan="9" class="dim">None</td></tr>'}</tbody></table>
+      <tbody>${weaponRows(u) || '<tr><td colspan="9" class="dim">None</td></tr>'}</tbody></table>
     ${ammo.size ? `<div style="margin-top:10px"><b>Ammo</b>${[...ammo].map(([n, [now, full]]) =>
       `<div class="row dim"><span class="grow">${esc(n)}</span><span class="${now < full ? 'heat-hot' : ''}">${now}/${full}</span></div>`).join('')}</div>` : ''}
     <div class="dim" style="margin-top:8px">Ht — heat, Dmg — damage, Min/S/M/L — range in hexes. Spend ammo on the Internal tab.</div>
