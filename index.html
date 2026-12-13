@@ -687,8 +687,8 @@ function mechData(u) {
       <tr><th>Battle Value</th><td id="bv">${bvText(u)}</td></tr></table>
     <div class="seg">${[['', 'Still'], ['w', 'Walk'], ['r', 'Run'], ['j', 'Jump']].filter(([k]) => k !== 'j' || j)
       .map(([k, t]) => { const n = moveHeat(u, k); return `<button data-move="${k}" class="${(u.move || '') === k ? 'on' : ''}">${t}${n ? ' +' + n : ''}</button>`; }).join('')}</div>
-    ${u.move === 'j' ? `<label class="field" style="margin-top:8px">Hexes jumped
-      <input data-jumphex type="number" inputmode="numeric" min="0" max="${j}" value="${u.jumpHex ?? j}"></label>` : ''}
+    ${u.move === 'j' ? `<div class="row" style="margin-top:8px"><span class="grow">Hexes jumped</span>
+      <button data-jumpstep="-1">−</button><input data-jumphex type="number" inputmode="numeric" min="0" max="${j}" value="${u.jumpHex ?? j}" style="width:64px;text-align:center"><button data-jumpstep="1">+</button></div>` : ''}
   </div>
   <div class="card"><h2>Weapons &amp; Equipment Inventory</h2>
     <table class="weap" style="margin-top:6px"><thead><tr><th>Qty</th><th>Type</th><th>Loc</th><th>Ht</th><th>Dmg</th><th>Min</th><th>S</th><th>M</th><th>L</th></tr></thead>
@@ -755,7 +755,9 @@ function bind(root) {
   const u = cur;
   root.querySelectorAll('[data-heat]').forEach(b => b.onclick = () => change(() => u.heatTurn = Math.max(-u.heat, (u.heatTurn || 0) + +b.dataset.heat)));  // below 0 only to correct the level
   root.querySelectorAll('[data-move]').forEach(b => b.onclick = () => change(() => { u.move = b.dataset.move || null; u.jumpHex = undefined; }));
-  root.querySelectorAll('[data-jumphex]').forEach(i => i.onchange = () => change(() => u.jumpHex = Math.max(0, +i.value || 0)));
+  const setJump = n => change(() => u.jumpHex = Math.min(moveMP(u)[2], Math.max(0, n)));
+  root.querySelectorAll('[data-jumphex]').forEach(i => i.onchange = () => setJump(+i.value || 0));
+  root.querySelectorAll('[data-jumpstep]').forEach(b => b.onclick = () => setJump((u.jumpHex ?? moveMP(u)[2]) + +b.dataset.jumpstep));
   root.querySelectorAll('[data-fire]').forEach(el => el.onclick = () => change(() => {
     const f = u.fire ??= {}, w = el.dataset.fire;
     f[w] = ((f[w] || 0) + 1) % (+el.dataset.max + 1);
