@@ -1,7 +1,7 @@
 """Convert MegaMek .mtf files into mechs.json.
 
-Usage: python3 convert.py <path-to-mm-data>/data/mekfiles/meks [bv.tsv]
-bv.tsv: "relative/path.mtf<TAB>BV" lines from BvDump.java (optional).
+Usage: python3 convert.py <path-to-mm-data>/data/mekfiles/meks [mek.tsv]
+mek.tsv: "relative/path.mtf<TAB>BV<TAB>weapon slots JSON<TAB>slot names JSON" lines from MekDump.java (optional).
 Data: MegaMek Data, CC BY-NC-SA 4.0 (non-commercial use only).
 """
 import json, math, re, sys
@@ -112,14 +112,49 @@ def convert(kv, slots, weapons):
     }
 
 
-def main(src, bv_path=None):
-    bv = dict(l.split("\t") for l in Path(bv_path).read_text().splitlines()) if bv_path else {}
+def wkey(w):
+    """'2 Medium Laser (R), Center Torso' -> 'medium laser, center torso' (the .mtf list drops (R) sometimes)."""
+    return re.sub(r"\s+", " ", re.sub(r"^\d+\s+|\((R|OMNIPOD)\)", "", w)).replace(" ,", ",").strip().lower()
+
+
+def wcrit(weapons, crit):
+    """Crit slots of each weapon, keyed by its .mtf weapon line: {line: [[[loc, slot], ...] per weapon]}."""
+    pool = {}
+    for k, v in crit.items():
+        pool.setdefault(wkey(k), []).extend(v)
+    out = {}
+    for w in weapons:
+        if pool.get(wkey(w)):
+            out.setdefault(w, []).append(pool[wkey(w)].pop(0))
+    return out
+
+
+def rename(slots, names):
+    """Swap MegaMek internal slot IDs (CLERSmallLaser) for readable names (ER Small Laser); ammo keeps its shots."""
+    for loc, row in names.items():
+        for i, n in enumerate(row):
+            if n and i < len(slots.get(loc, [])):
+                if isinstance(slots[loc][i], dict):
+                    slots[loc][i]["n"] = n
+                elif slots[loc][i]:
+                    slots[loc][i] = n
+
+
+def main(src, mek_path=None):
+    mek = {}
+    for line in Path(mek_path).read_text().splitlines() if mek_path else []:
+        path, bv, crit, names = line.split("\t")
+        mek[path] = int(bv), json.loads(crit), json.loads(names)
+    if not any(Path(src).rglob("*.mtf")):
+        sys.exit(f"no .mtf files under {src}")
     mechs = []
     for p in sorted(Path(src).rglob("*.mtf")):
         m = convert(*parse(p))
         if m:
-            if str(p.relative_to(src)) in bv:
-                m["bv"] = int(bv[str(p.relative_to(src))])
+            if str(p.relative_to(src)) in mek:
+                bv, crit, names = mek[str(p.relative_to(src))]
+                m["bv"], m["wcrit"] = bv, wcrit(m["weapons"], crit)
+                rename(m["slots"], names)
             mechs.append(m)
     mechs.sort(key=lambda m: m["name"])
     out = Path(__file__).with_name("mechs.json")
@@ -135,6 +170,12 @@ def selftest():
     assert shots("IS Ammo MG - Full") == 200 and shots("IS Machine Gun Ammo - Half") == 100
     assert shots("IS Gauss Ammo") == 8 and shots("IS Light Gauss Ammo") == 16
     assert shots("IS Ammo MML-5 LRM") == 24 and shots("IS Ammo MML-5 SRM") == 20
+    assert wkey("1 Medium Laser (R), Center Torso") == wkey("Medium Laser, Center Torso")
+    c = wcrit(["Medium Laser, Center Torso"] * 2, {"Medium Laser (R), Center Torso": [[["CT", 10]], [["CT", 11]]]})
+    assert c == {"Medium Laser, Center Torso": [[["CT", 10]], [["CT", 11]]]}
+    sl = {"LA": ["Shoulder", "CLERSmallLaser", {"n": "Clan Ammo SRM-6", "ammo": 15}, ""]}
+    rename(sl, {"LA": [None, "ER Small Laser", "SRM 6 Ammo", None]})
+    assert sl == {"LA": ["Shoulder", "ER Small Laser", {"n": "SRM 6 Ammo", "ammo": 15}, ""]}
     assert internal(100, False)["CT"] == 31 and internal(50, True)["FLL"] == 12
 
 
