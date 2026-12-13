@@ -29,11 +29,31 @@
   .stat { display:inline-block; margin-right:12px; }
   .bar { height:6px; background:var(--line); border-radius:3px; overflow:hidden; margin-top:4px; }
   .bar i { display:block; height:100%; background:var(--ok); }
-  .loc.dead { opacity:.45; }
-  .loc h3 { margin:0; font-size:17px; }
-  .vals { display:grid; grid-template-columns:auto 1fr auto auto; gap:6px 8px; align-items:center; margin-top:8px; }
-  .vals b { font-size:20px; text-align:right; min-width:64px; }
-  .vals button { min-width:44px; padding:0; }
+  .diagram { display:block; width:100%; max-width:420px; margin:0 auto; }
+  .part { cursor:pointer; }
+  .part polygon { fill:var(--bg); stroke:#c9ccd3; stroke-width:2.5; stroke-linejoin:round; }
+  .part polygon.visor { fill:var(--line); stroke-width:1.5; }
+  .part:active polygon { stroke:var(--acc); }
+  .part circle { fill:var(--bg); stroke:var(--fg); stroke-width:1.1; }
+  .part circle.lost { fill:var(--bad); stroke:var(--bad); }
+  .part.dead polygon { fill:#e5484d22; stroke:var(--bad); }
+  .lbl { font-size:11px; font-weight:600; fill:var(--dim); }
+  .hurt { fill:var(--bad); }
+  nav.tabs { position:fixed; left:0; right:0; bottom:0; z-index:5; display:flex; gap:8px; padding:8px 10px calc(8px + env(safe-area-inset-bottom)); background:var(--bg); border-top:1px solid var(--line); }
+  nav.tabs button { flex:1; }
+  nav.tabs button.on { background:var(--acc); color:#000; border-color:var(--acc); font-weight:600; }
+  main { padding-bottom:80px !important; }
+  summary { min-height:32px; display:flex; align-items:center; gap:6px; cursor:pointer; }
+  .diagram { -webkit-user-select:none; user-select:none; -webkit-touch-callout:none; }
+  #dial { position:fixed; inset:0; z-index:20; background:#000a; display:none; touch-action:none; }
+  #dial.on { display:block; }
+  #dial svg { position:absolute; width:220px; height:220px; transform:translate(-50%,-50%); overflow:visible; }
+  #dial .ring { fill:var(--card); stroke:var(--line); stroke-width:14; }
+  #dial .arc { fill:none; stroke:var(--bad); stroke-width:14; stroke-linecap:round; }
+  #dial .knob { fill:var(--acc); }
+  #dial text { text-anchor:middle; fill:var(--fg); }
+  #dial .num { font-size:46px; font-weight:700; }
+  #dial .cap { font-size:12px; fill:var(--dim); }
   .slots { margin-top:8px; display:grid; gap:4px; }
   .slot { display:flex; align-items:center; gap:8px; min-height:40px; padding:0 10px; border-radius:8px; background:var(--bg); border:1px solid var(--line); }
   .slot.hit { text-decoration:line-through; color:var(--bad); border-color:var(--bad); }
@@ -44,21 +64,20 @@
   .pip { width:40px; height:40px; border-radius:8px; border:1px solid var(--line); background:var(--bg); display:flex; align-items:center; justify-content:center; font-size:13px; color:var(--dim); }
   .pip.on { background:var(--bad); color:#fff; border-color:var(--bad); }
   .heat-hot { color:var(--bad); }
-  dialog { background:var(--card); color:var(--fg); border:1px solid var(--line); border-radius:14px; width:min(92vw,420px); padding:14px; }
-  dialog::backdrop { background:#000a; }
-  .grid { display:grid; grid-template-columns:repeat(5,1fr); gap:8px; margin:10px 0; }
-  .seg { display:flex; gap:6px; margin-top:8px; }
-  .seg button.on { background:var(--acc); color:#000; border-color:var(--acc); }
   table.weap { width:100%; border-collapse:collapse; font-size:13px; }
   .weap th { color:var(--dim); font-weight:400; text-align:center; padding:0 2px 4px; }
   .weap td { text-align:center; padding:5px 2px; border-top:1px solid var(--line); white-space:nowrap; }
-  .weap th:first-child, .weap td:first-child { text-align:left; white-space:normal; }
+  .weap th:nth-child(2), .weap td:nth-child(2) { text-align:left; white-space:normal; }
+  .type { font-size:18px; margin-bottom:8px; }
+  .cols { display:grid; grid-template-columns:auto 1fr; gap:14px; }
+  dl { display:grid; grid-template-columns:auto 1fr; gap:2px 8px; margin:0 0 8px; font-size:14px; }
+  dt { font-weight:600; white-space:nowrap; } dd { margin:0; } dt.h { grid-column:span 2; }
 </style>
 </head>
 <body>
 <header><button id="back" hidden>‹</button><h1 id="title">Mech Tracker</h1><span id="hdr"></span></header>
 <main id="app"></main>
-<dialog id="dmg"></dialog>
+<div id="dial"></div>
 
 <script>
 const LOC_NAMES = { HD:'Head', CT:'Center Torso', LT:'Left Torso', RT:'Right Torso', LA:'Left Arm', RA:'Right Arm',
@@ -235,15 +254,17 @@ function weaponRows(m) {
   return [...groups].map(([w, n]) => {
     const i = w.lastIndexOf(','), loc = w.slice(i + 1).trim(), raw = w.slice(0, i).trim();
     const name = raw.replace(/^\d+\s+/, '').replace(/\s*\((R|OMNIPOD)\)/g, '');
-    const s = weaponStats(m, name) || ['—', '—', '—', '—', '—', '—'];
-    return `<tr><td>${n > 1 ? n + '× ' : ''}${esc(raw)}</td><td>${LOC_CODE[loc] || esc(loc)}</td>${s.map(v => `<td>${esc(v)}</td>`).join('')}</tr>`;
+    const s = weaponStats(m, name) || ['—', '—', '—', '—', '—', '—'], code = LOC_CODE[loc];
+    // ponytail: rear-mounted if any slot in that location is "<name> (R)"; wrong only for front+rear pairs of one weapon
+    const rear = (m.slots[code] || []).includes(name + ' (R)') ? ' (R)' : '';
+    return `<tr><td>${n}</td><td>${esc(raw)}${rear}</td><td>${code || esc(loc)}</td>${s.map(v => `<td>${esc(v)}</td>`).join('')}</tr>`;
   }).join('');
 }
 
 const $ = s => document.querySelector(s);
 const app = $('#app');
 let units = JSON.parse(localStorage.getItem('units') || '[]');
-let mechs = null, cur = null, open = new Set(), undo = [];
+let mechs = null, cur = null, undo = [];
 const save = () => localStorage.setItem('units', JSON.stringify(units));
 const esc = s => String(s).replace(/[&<>"]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
 
@@ -257,10 +278,11 @@ function newUnit(m) {
 // one undo step per user action, per unit
 function change(fn) { undo.push(JSON.stringify(cur)); if (undo.length > 50) undo.shift(); fn(); save(); sheet(); }
 
-function applyDamage(u, loc, n, rear) {
+// internal: skip armor (structure-only hits from the Internal tab)
+function applyDamage(u, loc, n, rear, internal) {
   while (n > 0 && loc) {
     const ak = rear && REAR[loc] ? REAR[loc] : loc;
-    const a = Math.min(u.armor[ak], n); u.armor[ak] -= a; n -= a;
+    const a = internal ? 0 : Math.min(u.armor[ak], n); u.armor[ak] -= a; n -= a;
     const s = Math.min(u.is[loc], n); u.is[loc] -= s; n -= s;
     if (u.is[loc] === 0) {
       const arm = { LT:'LA', RT:'RA' }[loc];  // side torso destroyed takes the arm with it
@@ -297,7 +319,7 @@ function roster() {
       if (confirm('Remove ' + units[e.target.dataset.del].m.name + '?')) { units.splice(e.target.dataset.del, 1); save(); roster(); }
       return;
     }
-    cur = units[el.dataset.i]; open = new Set(); sheet();
+    cur = units[el.dataset.i]; tab = 'data'; sheet();
   });
   $('#add').onclick = search;
 }
@@ -315,10 +337,82 @@ async function search() {
       || '<p class="dim">No matches</p>';
     $('#res').querySelectorAll('[data-n]').forEach(el => el.onclick = () => {
       cur = newUnit(mechs.find(m => m.name === el.dataset.n));
-      units.push(cur); save(); open = new Set(); sheet();
+      units.push(cur); save(); tab = 'data'; sheet();
     });
   };
   q.oninput = draw; draw(); q.focus();
+}
+
+// Record-sheet style silhouette (original art), 360-wide SVG. Left side is drawn, right side mirrored.
+// poly: pips go inside; deco: outline only; lbl: [x, y] of the label. Quads use arm shapes for front legs.
+const mir = pts => pts.map(([x, y]) => [360 - x, y]);
+const LEFT = {
+  LT: { poly: [[94,92],[150,84],[150,200],[104,200],[104,182],[94,176]], lbl: [110, 76] },
+  LA: { poly: [[34,98],[62,80],[92,92],[92,148],[86,156],[86,236],[44,236],[40,156],[34,148]],
+        deco: [[46,240],[84,240],[84,258],[76,272],[66,264],[58,274],[48,262]], lbl: [63, 292] },
+  LL: { poly: [[104,206],[148,206],[150,230],[146,300],[144,396],[154,426],[154,442],[96,442],[96,426],[106,396],[100,300],[100,230]], lbl: [56, 370] },
+  RTL: { poly: [[84,484],[150,478],[150,542],[96,542],[84,528]], lbl: [117, 558] },
+};
+const SHAPES = {
+  HD: { poly: [[160,30],[200,30],[210,50],[204,78],[156,78],[150,50]], deco: [[166,38],[194,38],[200,54],[194,70],[166,70],[160,54]], lbl: [180, 20], visor: true },
+  CT: { poly: [[152,84],[208,84],[208,200],[194,220],[166,220],[152,200]], lbl: [180, 238] },
+  RTC: { poly: [[160,464],[200,464],[206,478],[206,540],[192,556],[168,556],[154,540],[154,478]], lbl: [180, 572] },
+};
+for (const [k, v] of Object.entries(LEFT)) {
+  SHAPES[k] = v;
+  SHAPES[{ LT:'RT', LA:'RA', LL:'RL', RTL:'RTR' }[k]] = { poly: mir(v.poly), deco: v.deco && mir(v.deco), lbl: [360 - v.lbl[0], v.lbl[1]] };
+}
+Object.assign(SHAPES, { FLL: SHAPES.LA, FRL: SHAPES.RA, RLL: SHAPES.LL, RRL: SHAPES.RL });
+const REAR_OF = { RTL:'LT', RTC:'CT', RTR:'RT' };
+let tab = 'data', openCrits = new Set();
+
+function inside([x, y], poly) {
+  let c = false;
+  for (let i = 0, j = poly.length - 1; i < poly.length; j = i++) {
+    const [xi, yi] = poly[i], [xj, yj] = poly[j];
+    if ((yi > y) !== (yj > y) && x < (xj - xi) * (y - yi) / (yj - yi) + xi) c = !c;
+  }
+  return c;
+}
+
+// n circle centres on the densest grid that fits inside poly; memoized, layout depends only on (shape, n)
+const pipCache = {};
+function pipLayout(poly, n) {
+  const key = poly.flat().join() + '|' + n;
+  if (pipCache[key]) return pipCache[key];
+  const xs = poly.map(p => p[0]), ys = poly.map(p => p[1]);
+  const [x0, x1, y0, y1] = [Math.min(...xs), Math.max(...xs), Math.min(...ys), Math.max(...ys)];
+  for (let step = 16; step >= 3; step -= 0.25) {
+    const r = Math.min(step * 0.38, 6), m = r + 1.5, pts = [];
+    const cx = (x0 + x1) / 2, cy = (y0 + y1) / 2;
+    const nx = Math.floor((x1 - x0) / 2 / step), ny = Math.floor((y1 - y0) / 2 / step);
+    for (let j = -ny; j <= ny; j++) for (let i = -nx; i <= nx; i++) {
+      const p = [cx + i * step, cy + j * step];
+      if ([[0,0],[m,0],[-m,0],[0,m],[0,-m],[m*.7,m*.7],[-m*.7,m*.7],[m*.7,-m*.7],[-m*.7,-m*.7]]
+          .every(([dx, dy]) => inside([p[0] + dx, p[1] + dy], poly))) pts.push(p);
+    }
+    if (pts.length >= n) return pipCache[key] = { pts: pts.slice(0, n), r };  // row order, like a printed sheet
+  }
+  return pipCache[key] = { pts: [], r: 0 };
+}
+
+const path = pts => pts.map(p => p.join(',')).join(' ');
+
+function diagram(u, kind) {
+  const keys = Object.keys(u.m[kind]).filter(k => SHAPES[k]);
+  const h = kind === 'armor' ? 582 : 450;
+  return `<svg class="diagram" viewBox="0 0 360 ${h}">
+    ${kind === 'armor' ? '<text x="180" y="458" text-anchor="middle" class="lbl">REAR</text>' : ''}
+    ${keys.map(k => {
+      const sh = SHAPES[k], loc = REAR_OF[k] || k, max = u.m[kind][k], now = u[kind][k];
+      const { pts, r } = pipLayout(sh.poly, max);
+      return `<g data-loc="${loc}" data-rear="${REAR_OF[k] ? 1 : 0}" class="part ${u.is[loc] === 0 ? 'dead' : ''}">
+        <polygon points="${path(sh.poly)}"/>
+        ${sh.deco ? `<polygon points="${path(sh.deco)}" class="${sh.visor ? 'visor' : ''}"/>` : ''}
+        ${pts.map(([x, y], i) => `<circle cx="${x.toFixed(1)}" cy="${y.toFixed(1)}" r="${r}" class="${i < max - now ? 'lost' : ''}"/>`).join('')}
+        <text x="${sh.lbl[0]}" y="${sh.lbl[1]}" text-anchor="middle" class="lbl">${k} <tspan class="${now < max ? 'hurt' : ''}">(${now}/${max})</tspan></text>
+      </g>`;
+    }).join('')}</svg>`;
 }
 
 function sheet() {
@@ -326,87 +420,144 @@ function sheet() {
   header(m.name, roster, `<button id="undo" ${undo.length ? '' : 'disabled'}>↶</button>`);
   $('#undo').onclick = () => { const i = units.indexOf(cur); cur = units[i] = JSON.parse(undo.pop()); save(); sheet(); };
   const heatFx = HEAT.filter(([t]) => u.heat >= t).map(([, e]) => e).join(', ');
-  const locs = ORDER.filter(l => l in m.is);
   app.innerHTML = `
     <div class="card">
       <div class="dim"><span class="stat">${m.tons} t</span><span class="stat">MP ${m.walk}/${m.run}/${m.jump}</span><span class="stat">${esc(m.hs)}</span></div>
-      <div class="row" style="margin-top:8px"><span class="grow">Heat</span>
+      <div class="row" style="margin-top:6px"><span class="grow">Heat ${heatFx ? `<div class="dim heat-hot">${heatFx}</div>` : ''}</span>
         <button data-heat="-1">−</button><span class="big ${u.heat >= 5 ? 'heat-hot' : ''}">${u.heat}</span><button data-heat="1">+</button></div>
-      ${heatFx ? `<div class="dim heat-hot" style="margin-top:6px">${heatFx}</div>` : ''}
-      <div class="row" style="margin-top:10px"><span class="grow">Pilot <span class="dim">${u.pilot ? 'consciousness ' + CONSCIOUS[u.pilot] : ''}</span></span></div>
-      <div class="pips" style="margin-top:6px">${[1,2,3,4,5,6].map(i => `<div class="pip ${u.pilot >= i ? 'on' : ''}" data-pilot="${i}">${CONSCIOUS[i] === 'dead' ? '☠' : CONSCIOUS[i]}</div>`).join('')}</div>
+      <div class="row" style="margin-top:8px"><span class="grow">Pilot <span class="dim">${u.pilot ? CONSCIOUS[u.pilot] : ''}</span></span>
+        <div class="pips">${[1,2,3,4,5,6].map(i => `<div class="pip ${u.pilot >= i ? 'on' : ''}" data-pilot="${i}">${CONSCIOUS[i] === 'dead' ? '☠' : CONSCIOUS[i]}</div>`).join('')}</div></div>
     </div>
-    ${m.weapons.length ? `<div class="card"><table class="weap"><thead><tr><th>Weapon</th><th>Loc</th><th>Ht</th><th>Dmg</th><th>Min</th><th>S</th><th>M</th><th>L</th></tr></thead>
-      <tbody>${weaponRows(m)}</tbody></table><div class="dim" style="margin-top:6px">Ht — heat, Dmg — damage, S/M/L — short/medium/long range</div></div>` : ''}
-    ${locs.map(l => locCard(u, l)).join('')}`;
+    ${tab !== 'data' ? `<div class="card">${diagram(u, tab === 'armor' ? 'armor' : 'is')}
+      <div class="dim" style="text-align:center">Tap: −1 · Hold and circle: more</div></div>` : ''}
+    ${tab === 'data' ? mechData(u) : ''}
+    ${tab === 'is' ? ORDER.filter(l => l in m.is).map(l => critList(u, l)).join('') : ''}
+    <nav class="tabs">${[['data', 'Mech Data'], ['armor', 'Armor'], ['is', 'Internal']].map(([k, t]) => `<button data-tab="${k}" class="${tab === k ? 'on' : ''}">${t}</button>`).join('')}</nav>`;
 
-  app.querySelectorAll('[data-heat]').forEach(b => b.onclick = () => change(() => u.heat = Math.max(0, u.heat + +b.dataset.heat)));
-  app.querySelectorAll('[data-pilot]').forEach(b => b.onclick = () => change(() => u.pilot = u.pilot == b.dataset.pilot ? b.dataset.pilot - 1 : +b.dataset.pilot));
-  app.querySelectorAll('[data-adj]').forEach(b => b.onclick = () => {
-    const [kind, key, d] = b.dataset.adj.split(':'), max = (kind === 'armor' ? m.armor : m.is)[key];
-    change(() => u[kind][key] = Math.min(max, Math.max(0, u[kind][key] + +d)));
+  bind(app);
+  app.querySelectorAll('[data-tab]').forEach(b => b.onclick = () => { tab = b.dataset.tab; sheet(); });
+  app.querySelectorAll('details[data-crits]').forEach(d => d.ontoggle = () => d.open ? openCrits.add(d.dataset.crits) : openCrits.delete(d.dataset.crits));
+  if (tab !== 'data') zoneGestures(app.querySelector('.diagram'));
+}
+
+function mechData(u) {
+  const m = u.m, ammo = new Map();  // ammo type -> [shots left, shots full]
+  for (const [l, sl] of Object.entries(m.slots)) sl.forEach((s, i) => {
+    if (!s || !s.n) return;
+    const a = ammo.get(s.n) || [0, 0];
+    ammo.set(s.n, [a[0] + u.ammo[l + i], a[1] + (s.ammo ?? 0)]);
   });
-  app.querySelectorAll('[data-hitloc]').forEach(b => b.onclick = () => damageDialog(b.dataset.hitloc));
-  app.querySelectorAll('[data-crits]').forEach(b => b.onclick = () => { const l = b.dataset.crits; open.has(l) ? open.delete(l) : open.add(l); sheet(); });
-  app.querySelectorAll('[data-slot]').forEach(el => el.onclick = e => {
+  const kv = (k, v) => `<dt>${k}</dt><dd>${esc(v === '' || v == null ? '—' : v)}</dd>`;
+  return `<div class="card">
+    <div class="type"><b>Type:</b> ${esc(m.name)}</div>
+    <div class="cols">
+      <dl><dt class="h">Movement Points</dt>${kv('Walking', m.walk)}${kv('Running', m.run)}${kv('Jumping', m.jump)}</dl>
+      <dl>${kv('Tonnage', m.tons)}${kv('Tech Base', m.tech)}${kv('Rules Level', m.rules)}${kv('Role', m.role)}</dl>
+    </div>
+    <dl>${kv('Engine', m.engine.replace(/ Engine$/, ''))}${kv('Heat Sinks', m.hs)}</dl>
+  </div>
+  <div class="card"><b>Weapons &amp; Equipment Inventory</b>
+    <table class="weap" style="margin-top:6px"><thead><tr><th>Qty</th><th>Type</th><th>Loc</th><th>Ht</th><th>Dmg</th><th>Min</th><th>S</th><th>M</th><th>L</th></tr></thead>
+      <tbody>${weaponRows(m) || '<tr><td colspan="9" class="dim">None</td></tr>'}</tbody></table>
+    ${ammo.size ? `<div style="margin-top:10px"><b>Ammo</b>${[...ammo].map(([n, [now, full]]) =>
+      `<div class="row dim"><span class="grow">${esc(n)}</span><span class="${now < full ? 'heat-hot' : ''}">${now}/${full}</span></div>`).join('')}</div>` : ''}
+    <div class="dim" style="margin-top:8px">Ht — heat, Dmg — damage, Min/S/M/L — range in hexes. Spend ammo on the Internal tab.</div>
+  </div>`;
+}
+
+function critList(u, l) {
+  const hits = u.hits[l] || [], n = hits.filter(Boolean).length;
+  return `<details class="card" data-crits="${l}" ${openCrits.has(l) ? 'open' : ''}>
+    <summary><b>${LOC_NAMES[l]}</b> <span class="dim">${l}</span> ${n ? `<span style="color:var(--bad)">· ${n} crit${n > 1 ? 's' : ''}</span>` : ''}</summary>
+    <div class="slots">${(u.m.slots[l] || []).map((s, i) => {
+      const name = s && s.n ? s.n : s, k = l + i;
+      return `<div class="slot ${hits[i] ? 'hit' : ''} ${s ? '' : 'empty'}" data-slot="${l}:${i}">
+        <span class="dim">${i + 1}</span><span class="n">${esc(name || '— empty —')}</span>
+        ${s && s.n ? `<button data-ammo="${k}:-1">−</button><button data-ammo="${k}:set">${u.ammo[k]}</button>` : ''}
+      </div>`;
+    }).join('')}</div></details>`;
+}
+
+function bind(root) {
+  const u = cur;
+  root.querySelectorAll('[data-heat]').forEach(b => b.onclick = () => change(() => u.heat = Math.max(0, u.heat + +b.dataset.heat)));
+  root.querySelectorAll('[data-pilot]').forEach(b => b.onclick = () => change(() => u.pilot = u.pilot == b.dataset.pilot ? b.dataset.pilot - 1 : +b.dataset.pilot));
+  root.querySelectorAll('[data-slot]').forEach(el => el.onclick = e => {
     if (e.target.tagName === 'BUTTON') return;
     const [l, i] = el.dataset.slot.split(':');
     change(() => { (u.hits[l] ??= [])[i] = !u.hits[l][i]; });
   });
-  app.querySelectorAll('[data-ammo]').forEach(b => b.onclick = () => {
+  root.querySelectorAll('[data-ammo]').forEach(b => b.onclick = () => {
     const [k, d] = b.dataset.ammo.split(':');
     if (d === 'set') { const v = prompt('Shots:', u.ammo[k]); if (v !== null && !isNaN(+v)) change(() => u.ammo[k] = Math.max(0, +v)); }
     else change(() => u.ammo[k] = Math.max(0, u.ammo[k] + +d));
   });
 }
 
-function valRow(u, kind, key, label) {
-  const max = (kind === 'armor' ? u.m.armor : u.m.is)[key];
-  return `<span class="dim">${label}</span><div class="bar"><i style="width:${max ? 100 * u[kind][key] / max : 0}%"></i></div>
-    <b>${u[kind][key]}<span class="dim">/${max}</span></b>
-    <div class="row"><button data-adj="${kind}:${key}:-1">−</button><button data-adj="${kind}:${key}:1">+</button></div>`;
+// Zone input: tap = 1 damage; hold = rotary dial, clockwise +1 per STEP degrees, release to apply.
+const HOLD_MS = 350, STEP = 30, DIAL_R = 80;
+let dialOn = false;
+document.addEventListener('touchmove', e => { if (dialOn) e.preventDefault(); }, { passive: false });  // no scrolling while dialing
+
+function hitZone(loc, rear, n) {
+  navigator.vibrate?.(15);
+  change(() => applyDamage(cur, loc, n, rear, tab === 'is'));
 }
 
-function locCard(u, l) {
-  const dead = u.is[l] === 0, rear = REAR[l], hits = u.hits[l] || [];
-  const slots = u.m.slots[l] || [];
-  const nHits = hits.filter(Boolean).length;
-  return `<div class="card loc ${dead ? 'dead' : ''}">
-    <div class="row"><h3 class="grow">${LOC_NAMES[l]} <span class="dim">${l}${dead ? ' · destroyed' : ''}</span></h3>
-      <button class="acc" data-hitloc="${l}">Damage</button></div>
-    <div class="vals">
-      ${valRow(u, 'armor', l, 'Armor')}
-      ${rear ? valRow(u, 'armor', rear, 'Rear') : ''}
-      ${valRow(u, 'is', l, 'Struct.')}
-    </div>
-    <button data-crits="${l}" style="width:100%;margin-top:8px">${open.has(l) ? '▾' : '▸'} Crits ${nHits ? `<span style="color:var(--bad)">(${nHits})</span>` : ''}</button>
-    ${open.has(l) ? `<div class="slots">${slots.map((s, i) => {
-      const name = s && s.n ? s.n : s, k = l + i;
-      return `<div class="slot ${hits[i] ? 'hit' : ''} ${s ? '' : 'empty'}" data-slot="${l}:${i}">
-        <span class="dim">${i + 1}</span><span class="n">${esc(name || '— empty —')}</span>
-        ${s && s.n ? `<button data-ammo="${k}:-1">−</button><button data-ammo="${k}:set">${u.ammo[k]}</button>` : ''}
-      </div>`;
-    }).join('')}</div>` : ''}
-  </div>`;
-}
-
-function damageDialog(loc) {
-  const d = $('#dmg');
-  let rear = false;
-  const draw = () => {
-    d.innerHTML = `<div class="row"><b class="grow">Damage: ${LOC_NAMES[loc]}</b><button id="x">✕</button></div>
-      ${REAR[loc] ? `<div class="seg"><button class="${rear ? '' : 'on'}" data-r="0">Front</button><button class="${rear ? 'on' : ''}" data-r="1">Rear</button></div>` : ''}
-      <div class="grid">${[1,2,3,4,5,6,7,8,9,10,12,15,20].map(n => `<button data-n="${n}">${n}</button>`).join('')}
-        <input id="cn" type="number" inputmode="numeric" placeholder="#" style="grid-column:span 2"></div>
-      <button class="acc" id="ok" style="width:100%">Apply</button>
-      <p class="dim">Excess damage transfers inward (arm/leg → side torso → center torso).</p>`;
-    d.querySelector('#x').onclick = () => d.close();
-    d.querySelectorAll('[data-r]').forEach(b => b.onclick = () => { rear = b.dataset.r === '1'; draw(); });
-    const hit = n => { if (n > 0) { d.close(); change(() => applyDamage(cur, loc, n, rear)); } };
-    d.querySelectorAll('[data-n]').forEach(b => b.onclick = () => hit(+b.dataset.n));
-    d.querySelector('#ok').onclick = () => hit(+d.querySelector('#cn').value);
+function zoneGestures(svg) {
+  svg.oncontextmenu = e => e.preventDefault();
+  svg.onpointerdown = e => {
+    const g = e.target.closest('[data-loc]');
+    if (!g || e.button > 0) return;
+    const loc = g.dataset.loc, rear = g.dataset.rear === '1', x0 = e.clientX, y0 = e.clientY;
+    let dial = null;
+    const timer = setTimeout(() => dial = openDial(x0, y0, loc, rear), HOLD_MS);
+    const move = ev => {
+      if (dial) dial.move(ev.clientX, ev.clientY);
+      else if (Math.hypot(ev.clientX - x0, ev.clientY - y0) > 10) end(false);  // finger moved: it's a scroll
+    };
+    const end = apply => {
+      clearTimeout(timer);
+      removeEventListener('pointermove', move); removeEventListener('pointerup', up); removeEventListener('pointercancel', cancel);
+      const n = dial ? dial.close() : 1;
+      if (apply && n > 0) hitZone(loc, rear, n);
+    };
+    const up = () => end(true), cancel = () => end(false);
+    addEventListener('pointermove', move); addEventListener('pointerup', up); addEventListener('pointercancel', cancel);
   };
-  draw(); d.showModal();
+}
+
+function openDial(x, y, loc, rear) {
+  const el = $('#dial'), internal = tab === 'is', C = 2 * Math.PI * DIAL_R;
+  const cx = Math.min(Math.max(x, DIAL_R + 16), innerWidth - DIAL_R - 16);
+  const cy = Math.min(Math.max(y, DIAL_R + 16), innerHeight - DIAL_R - 16);
+  const key = internal ? loc : rear ? REAR[loc] : loc, kind = internal ? 'is' : 'armor';
+  let total = 0, last = null, value = 1;
+  const draw = () => {
+    const after = structuredClone(cur);
+    applyDamage(after, loc, value, rear, internal);
+    const turn = ((total % 360) + 360) % 360, a = (last ?? -90) * Math.PI / 180;
+    el.innerHTML = `<svg style="left:${cx}px;top:${cy}px" viewBox="-100 -100 200 200">
+      <circle r="${DIAL_R}" class="ring"/>
+      <circle r="${DIAL_R}" class="arc" stroke-dasharray="${value ? turn / 360 * C : 0} ${C}" transform="rotate(-90)"/>
+      <circle cx="${DIAL_R * Math.cos(a)}" cy="${DIAL_R * Math.sin(a)}" r="9" class="knob"/>
+      <text y="-34" class="cap">${key}${rear ? ' rear' : ''} ${internal ? 'structure' : 'armor'}</text>
+      <text y="16" class="num">${value || '✕'}</text>
+      <text y="42" class="cap">${value ? `${cur[kind][key]} → ${after[kind][key]}` : 'release to cancel'}</text></svg>`;
+  };
+  dialOn = true; el.classList.add('on'); navigator.vibrate?.(10); draw();
+  return {
+    move(px, py) {
+      if (Math.hypot(px - cx, py - cy) < 20) return;  // too close to the centre for a stable angle
+      const ang = Math.atan2(py - cy, px - cx) * 180 / Math.PI;
+      if (last !== null) total += ((ang - last + 540) % 360) - 180;
+      last = ang;
+      const v = Math.max(0, 1 + Math.trunc(total / STEP));
+      if (v !== value) { value = v; navigator.vibrate?.(5); }
+      draw();
+    },
+    close() { dialOn = false; el.classList.remove('on'); el.innerHTML = ''; return value; },
+  };
 }
 
 roster();
