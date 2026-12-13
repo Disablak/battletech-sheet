@@ -61,7 +61,7 @@
   .slot.pend { color:var(--bad); border-color:var(--bad); }  /* hit this turn, destroyed at End Phase */
   tr.dead td { text-decoration:line-through; color:var(--bad); }
   tr.pend td { color:var(--bad); }
-  tr[data-fire] { cursor:pointer; } tr.fire td { background:color-mix(in srgb, var(--acc) 22%, transparent); }  /* fired this turn */
+  tr[data-fire], tr[data-bin] { cursor:pointer; } tr.fire td { background:color-mix(in srgb, var(--acc) 22%, transparent); }  /* fired this turn */
   .slot.empty { color:var(--dim); }
   .slot.inert { color:var(--dim); }  /* structure/armor/CASE: cannot take a crit */
   .slot.crit { font-weight:600; }
@@ -81,6 +81,8 @@
   .weap th { color:var(--dim); font-weight:400; text-align:center; padding:0 2px 4px; }
   .weap td { text-align:center; padding:5px 2px; border-top:1px solid var(--line); white-space:nowrap; }
   .weap th:nth-child(2), .weap td:nth-child(2) { text-align:left; white-space:normal; }
+  .ammo th:first-child, .ammo td:first-child { text-align:left; } .ammo th:nth-child(2), .ammo td:nth-child(2) { text-align:center; }
+  .ammo tr[data-bin] td:first-child { padding-left:20px; } .ammo tbody tr:first-child td { padding-top:12px; }  /* bins indented under their type */
   .type { font-size:18px; margin-bottom:8px; }
   .card h2 { font-size:15px; text-transform:uppercase; letter-spacing:.04em; margin:0 0 8px; color:var(--acc); }
   .field { display:block; font-size:13px; color:var(--dim); margin-bottom:8px; }
@@ -284,6 +286,27 @@ const weaponStats = (m, name) => {
 
 const weaponName = w => w.slice(0, w.lastIndexOf(',')).trim().replace(/^\d+\s+/, '').replace(/\s*\((R|OMNIPOD)\)/g, '');
 
+// Same key for a weapon and the ammo it fires ("LB 10-X Cluster Ammo" and "LB 10-X AC" -> "LB 10-X").
+// Checked against mechs.json: every ammo bin matches a weapon on its mech. One-shot (OS) weapons match no ammo.
+const ammoKey = s => s.replace(/^Prototype /, '').replace(/Autocannon(\/| Ammo|$)/, 'AC$1').replace(/^Heavy Rifle/, 'Rifle (Cannon, Heavy)')
+  .replace(/ Ammo| \[.*?\]| \(Clan\)| Artemis(?: V)?-capable| Narc-capable| Array$/g, '')
+  .replace(/^(?:Standard|High-Explosive|Extended-Range) (i?)ATM\/(\d+)/, (_, i, n) => (i ? 'Improved ' : '') + 'ATM ' + n)
+  .replace(/^(LB \d+-X)(?: AC| Cluster)?$/, '$1').replace(/^(MML \d+) [LS]RM$/, '$1')
+  .replace(/^LAC\//, 'Light AC/').replace(/^Hyper-Assault Gauss Rifle\//, 'HAG/').replace(/^Anti-Personnel/, 'AP')
+  .replace(/^Magshot Gauss Rifle/, 'Magshot').replace(/^Taser/, 'BattleMech Taser').replace(/^Shaped Charge Mortar/, "'Mech Mortar")
+  .replace(/^Vehicle Flamer/, 'Flamer (Vehicle)').replace(/^Arrow IV (?:Homing|Cluster)/, 'Arrow IV');
+
+// Ammo bins ("LT3") feeding weapon name n, in firing order: the player's picks (u.ammoOrder), then slot order.
+const binLoc = k => { const [, l, i] = k.match(/^(\D+)(\d+)$/); return [l, +i]; };
+function bins(u, n, sorted = true) {
+  const key = ammoKey(n), out = [], ord = u.ammoOrder?.[key] || [];
+  for (const [l, sl] of Object.entries(u.m.slots)) sl.forEach((s, i) => { if (s && s.n && ammoKey(s.n) === key) out.push(l + i); });
+  return !sorted ? out : out.sort((a, b) => (ord.indexOf(a) + 1 || 1e9) - (ord.indexOf(b) + 1 || 1e9));
+}
+// a bin that took a crit (it exploded) or sits in a destroyed location feeds nothing
+const binOk = (u, k) => { const [l, i] = binLoc(k); return !slotState(u, l, i) && !gone(u, l); };
+const shotsLeft = (u, n) => bins(u, n).reduce((a, k) => a + (binOk(u, k) ? u.ammo[k] : 0), 0);
+
 function weaponRows(u) {
   const m = u.m, groups = new Map();
   for (const w of m.weapons) groups.set(w, (groups.get(w) || 0) + 1);
@@ -408,6 +431,12 @@ function turnHeat(u) {
 // Returns summary lines for the pop-up.
 function endPhase(u) {
   const mp0 = moveMP(u), heat0 = u.heat, turn = turnHeat(u).total, lines = [];
+  // ponytail: one shot per fired weapon, like heat; Ultra/Rotary AC extra shots go through the Crits tab
+  for (const [w, k] of Object.entries(u.fire || {})) {
+    let left = k;
+    for (const b of bins(u, weaponName(w))) while (left && binOk(u, b) && u.ammo[b]) { u.ammo[b]--; left--; }
+    if (left < k) lines.push(`${weaponName(w)}: ${k - left} shot${k - left > 1 ? 's' : ''} fired`);
+  }
   for (const [l, sl] of Object.entries(u.hits)) sl.forEach((v, i) => {
     if (v === 1) { sl[i] = 2; lines.push(`${slotName(u.m.slots[l][i])} (${l}) destroyed`); }
   });
@@ -662,12 +691,15 @@ function sheet() {
 }
 
 function mechData(u) {
-  const m = u.m, ammo = new Map();  // ammo type -> [shots left, shots full]
-  for (const [l, sl] of Object.entries(m.slots)) sl.forEach((s, i) => {
-    if (!s || !s.n) return;
-    const a = ammo.get(s.n) || [0, 0];
-    ammo.set(s.n, [a[0] + u.ammo[l + i], a[1] + (s.ammo ?? 0)]);
-  });
+  const m = u.m, ammo = new Map();  // ammo key -> weapon name that fires it; only weapons picked to fire this turn
+  for (const w of m.weapons) { const n = weaponName(w); if (u.fire?.[w] && bins(u, n).length && !ammo.has(ammoKey(n))) ammo.set(ammoKey(n), n); }
+  // one row per bin in slot order; the bin the next shot comes from is highlighted
+  const binRows = n => {
+    const slot = k => { const [l, i] = binLoc(k); return m.slots[l][i]; };
+    const next = bins(u, n).find(k => binOk(u, k) && u.ammo[k]);
+    return bins(u, n, false).map(k => `<tr class="${binOk(u, k) ? '' : 'dead'} ${k === next ? 'fire' : ''}" data-bin="${esc(n)}|${k}">
+      <td>${esc(slot(k).n)}</td><td>${binLoc(k)[0]}</td><td class="${u.ammo[k] < (slot(k).ammo ?? 0) ? 'heat-hot' : ''}">${u.ammo[k]}/${slot(k).ammo ?? 0}</td></tr>`).join('');
+  };
   const kv = (k, v) => `<dt>${k}</dt><dd>${esc(v === '' || v == null ? '—' : v)}</dd>`;
   const h = heatInfo(u), [w, r, j] = moveMP(u), t = turnHeat(u), seen = new Set();
   const mpText = `${w} / ${r} / ${j}` + (w !== m.walk || j !== m.jump ? ` (base ${m.walk} / ${m.run} / ${m.jump})` : '');
@@ -694,9 +726,9 @@ function mechData(u) {
   <div class="card"><h2>Weapons &amp; Equipment Inventory</h2>
     <table class="weap" style="margin-top:6px"><thead><tr><th>Qty</th><th>Type</th><th>Loc</th><th>Ht</th><th>Dmg</th><th>Min</th><th>S</th><th>M</th><th>L</th></tr></thead>
       <tbody>${weaponRows(u) || '<tr><td colspan="9" class="dim">None</td></tr>'}</tbody></table>
-    ${ammo.size ? `<div style="margin-top:10px"><b>Ammo</b>${[...ammo].map(([n, [now, full]]) =>
-      `<div class="row dim"><span class="grow">${esc(n)}</span><span class="${now < full ? 'heat-hot' : ''}">${now}/${full}</span></div>`).join('')}</div>` : ''}
-    <div class="dim" style="margin-top:8px">Tap a weapon to fire it this turn (tap again for more of a group). Ht — heat, Dmg — damage, Min/S/M/L — range in hexes. Spend ammo on the Crits tab.</div>
+    ${ammo.size ? `<table class="weap ammo" style="margin-top:10px"><thead><tr><th>Ammo</th><th>Loc</th><th>Shots</th></tr></thead>
+      ${[...ammo.values()].map(n => `<tbody><tr><td colspan="2"><b>${esc(n)}</b></td><td><b>${shotsLeft(u, n)}</b></td></tr>${binRows(n)}</tbody>`).join('')}</table>` : ''}
+    <div class="dim" style="margin-top:8px">Tap a weapon to fire it this turn (tap again for more of a group). Ht — heat, Dmg — damage, Min/S/M/L — range in hexes. Fired weapons use ammo at Commit from the highlighted bin, then the next; tap a bin to select it. Total ammo is on the Crits tab.</div>
   </div>
   <div class="card"><h2>Heat</h2>
     <dl>${kv('Heat Sinks', m.hs + (h.lost ? ` (${h.lost} destroyed)` : ''))}${kv('Dissipation', h.cap + ' per turn')}${h.engine ? kv('Engine Hits', '+' + h.engine + ' per turn') : ''}</dl>
@@ -760,8 +792,15 @@ function bind(root) {
   root.querySelectorAll('[data-jumphex]').forEach(i => i.onchange = () => setJump(+i.value || 0));
   root.querySelectorAll('[data-jumpstep]').forEach(b => b.onclick = () => setJump((u.jumpHex ?? moveMP(u)[2]) + +b.dataset.jumpstep));
   root.querySelectorAll('[data-fire]').forEach(el => el.onclick = () => change(() => {
-    const f = u.fire ??= {}, w = el.dataset.fire;
-    f[w] = ((f[w] || 0) + 1) % (+el.dataset.max + 1);
+    const f = u.fire ??= {}, w = el.dataset.fire, n = weaponName(w), next = ((f[w] || 0) + 1) % (+el.dataset.max + 1);
+    // shots already picked this turn from the same ammo, across all weapon groups
+    const used = Object.entries(f).reduce((a, [w2, k]) => a + (ammoKey(weaponName(w2)) === ammoKey(n) ? k : 0), 0);
+    if (next > (f[w] || 0) && bins(u, n).length && used >= shotsLeft(u, n)) return alert('No ammo');
+    f[w] = next;
+  }));
+  root.querySelectorAll('[data-bin]').forEach(el => el.onclick = () => change(() => {
+    const [n, k] = el.dataset.bin.split('|');
+    (u.ammoOrder ??= {})[ammoKey(n)] = [k, ...bins(u, n).filter(b => b !== k)];
   }));
   root.querySelectorAll('[data-field]').forEach(i => i.onchange = () => { u[i.dataset.field] = i.type === 'number' ? +i.value : i.value.trim(); save(); const bv = $('#bv'); if (bv) bv.textContent = bvText(u); });
   root.querySelectorAll('[data-pilot]').forEach(b => b.onclick = () => change(() => u.pilot = u.pilot == b.dataset.pilot ? b.dataset.pilot - 1 : +b.dataset.pilot));
