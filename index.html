@@ -36,7 +36,9 @@
   .part:active polygon { stroke:var(--acc); }
   .part circle { fill:var(--bg); stroke:var(--fg); stroke-width:1.1; }
   .part circle.lost { fill:var(--bad); stroke:var(--bad); }
+  .part circle.pend { stroke:var(--bad); stroke-width:2; }  /* lost this turn, filled at End Phase */
   .part.dead polygon { fill:#e5484d22; stroke:var(--bad); }
+  .part.dying polygon { stroke:var(--bad); }  /* destroyed this turn */
   .part.sel polygon { stroke:var(--acc); stroke-width:4; }
   .lbl { font-size:11px; font-weight:600; fill:var(--dim); }
   .hurt { fill:var(--bad); }
@@ -320,7 +322,8 @@ function newUnit(m) {
   const ammo = {};
   for (const [loc, sl] of Object.entries(m.slots))
     sl.forEach((s, i) => { if (s && s.n) ammo[loc + i] = s.ammo ?? 0; });
-  return { id: Date.now(), m, armor: { ...m.armor }, is: { ...m.is }, hits: {}, ammo, heat: 0, pilot: 0 };
+  return { id: Date.now(), m, armor: { ...m.armor }, is: { ...m.is }, hits: {}, ammo, heat: 0, pilot: 0,
+    done: { armor: { ...m.armor }, is: { ...m.is } } };  // done: armor/structure as of the last End Phase
 }
 
 // Crit slot state in u.hits: 1 = hit this turn (red), 2 or legacy true = destroyed at an End Phase (crossed out).
@@ -380,6 +383,7 @@ function endPhase(u) {
   for (const l in u.is) if (u.is[l] === 0 && !u.gone?.[l]) lines.push(`${LOC_NAMES[l]} destroyed`);
   u.gone = {};
   for (const l in u.is) if (u.is[l] === 0) u.gone[l] = 1;
+  u.done = { armor: { ...u.armor }, is: { ...u.is } };
   const h = heatInfo(u);
   const turn = u.heatTurn || 0;
   u.heat = Math.max(0, u.heat + turn + h.engine - h.cap);
@@ -583,10 +587,12 @@ function diagram(u, kind, sel, pips = true) {
       const sh = SHAPES[k], loc = REAR_OF[k] || k, max = u.m[kind][k], now = u[kind][k];
       const src = MIRROR_OF[k], lay = pipLayout(SHAPES[src || k].poly, max), r = lay.r;
       const pts = src ? lay.pts.map(([x, y]) => [360 - x, y]) : lay.pts;  // right side mirrors the left
-      return `<g data-loc="${loc}" data-rear="${REAR_OF[k] ? 1 : 0}" class="part ${u.is[loc] === 0 ? 'dead' : ''} ${loc === sel ? 'sel' : ''}">
+      // filled = lost by the last End Phase, red outline = lost this turn (old saves without u.done: all filled)
+      const filled = max - Math.max(now, u.done?.[kind]?.[k] ?? now);
+      return `<g data-loc="${loc}" data-rear="${REAR_OF[k] ? 1 : 0}" class="part ${gone(u, loc) ? 'dead' : u.is[loc] === 0 ? 'dying' : ''} ${loc === sel ? 'sel' : ''}">
         <polygon points="${path(sh.poly)}"/>
         ${sh.deco ? `<polygon points="${path(sh.deco)}" class="${sh.visor ? 'visor' : ''}"/>` : ''}
-        ${!pips ? '' : pts.map(([x, y], i) => `<circle cx="${x.toFixed(1)}" cy="${y.toFixed(1)}" r="${r}" class="${i < max - now ? 'lost' : ''}"/>`).join('')}
+        ${!pips ? '' : pts.map(([x, y], i) => `<circle cx="${x.toFixed(1)}" cy="${y.toFixed(1)}" r="${r}" class="${i < filled ? 'lost' : i < max - now ? 'pend' : ''}"/>`).join('')}
         <text x="${sh.lbl[0]}" y="${sh.lbl[1]}" text-anchor="middle" class="lbl">${k}${pips ? ` <tspan class="${now < max ? 'hurt' : ''}">(${now}/${max})</tspan>`
           : (u.hits[k] || []).some(Boolean) ? ` <tspan class="hurt">(${u.hits[k].filter(Boolean).length} crit)</tspan>` : ''}</text>
       </g>`;
@@ -595,7 +601,7 @@ function diagram(u, kind, sel, pips = true) {
 
 function sheet() {
   const u = cur, m = u.m;
-  header(m.name, roster, `<button id="endph">End Phase</button> <button id="undo" ${undo.length ? '' : 'disabled'}>↶</button>`);
+  header(m.name, roster, `<button id="endph">Commit</button> <button id="undo" ${undo.length ? '' : 'disabled'}>↶</button>`);
   $('#undo').onclick = () => { const i = units.indexOf(cur); cur = units[i] = JSON.parse(undo.pop()); save(); sheet(); };
   $('#endph').onclick = () => change(() => phaseLog = endPhase(u));
   const popTop = $('#critloc')?.scrollTop;  // keep the pop-up's scroll when a slot tap re-renders
@@ -605,7 +611,7 @@ function sheet() {
     ${tab === 'data' ? mechData(u) : ''}
     ${tab === 'crit' ? critTable(u) : ''}
     ${phaseLog ? `<div class="backdrop" data-endclose></div><div class="card pop">
-      <div class="row"><span class="grow"><b>End Phase</b></span><button data-endclose aria-label="Close">✕</button></div>
+      <div class="row"><span class="grow"><b>Commit</b></span><button data-endclose aria-label="Close">✕</button></div>
       <ul>${phaseLog.map(t => `<li>${esc(t)}</li>`).join('')}</ul></div>` : ''}
     <nav class="tabs">${[['data', 'Mech Data'], ['armor', 'Armor'], ['is', 'Internal'], ['crit', 'Crits']].map(([k, t]) => `<button data-tab="${k}" class="${tab === k ? 'on' : ''}">${t}</button>`).join('')}</nav>`;
 
@@ -660,9 +666,9 @@ function mechData(u) {
   <div class="card"><h2>Heat</h2>
     <dl>${kv('Heat Sinks', m.hs + (h.lost ? ` (${h.lost} destroyed)` : ''))}${kv('Dissipation', h.cap + ' per turn')}${h.engine ? kv('Engine Hits', '+' + h.engine + ' per turn') : ''}</dl>
     <div class="row"><span class="grow"><b>Heat Level</b></span><span class="big ${u.heat >= 5 ? 'heat-hot' : ''}" style="margin-right:52px">${u.heat}</span></div>
-    <div class="row"><span class="grow"><b>This Turn</b> <span class="dim">→ ${Math.max(0, u.heat + (u.heatTurn || 0) + h.engine - h.cap)} after End Phase</span></span>
+    <div class="row"><span class="grow"><b>This Turn</b> <span class="dim">→ ${Math.max(0, u.heat + (u.heatTurn || 0) + h.engine - h.cap)} after Commit</span></span>
       <button data-heat="-1">−</button><span class="big ${u.heatTurn > 0 ? 'heat-hot' : ''}">${u.heatTurn > 0 ? '+' : ''}${u.heatTurn || 0}</span><button data-heat="1">+</button></div>
-    <div class="dim" style="margin-top:8px">Add heat from movement and weapons to This Turn. End Phase adds it and engine heat to the Heat Level, then dissipates; effects below follow the Heat Level.</div>
+    <div class="dim" style="margin-top:8px">Add heat from movement and weapons to This Turn. Commit adds it and engine heat to the Heat Level, then dissipates; effects below follow the Heat Level.</div>
     <div class="scale">${HEAT.map(([t, e]) => {  // HEAT runs high to low, so the first reached row per group is the one in effect
       const c = /MP/.test(e) ? 'mv' : /to-hit/.test(e) ? 'fire' : /ammo/.test(e) ? 'ammo' : 'shut';
       const on = u.heat >= t && !seen.has(c) && seen.add(c);
@@ -703,7 +709,7 @@ function critTable(u) {
   </div>` : ''}
   <div class="card"><div class="boxes">${BOXES.map(([t, rx, max]) => { const n = count(rx, 2), p = count(rx, 1);
       return `<b>${t}</b><span>${Array.from({ length: max }, (_, i) => `<i class="${i < n ? 'on' : i < n + p ? 'pend' : ''}"></i>`).join('')}</span>`; }).join('')}</div>
-    <div class="dim" style="margin-top:8px">Red: hit this turn, destroyed at End Phase.</div>
+    <div class="dim" style="margin-top:8px">Red: hit this turn, destroyed at Commit.</div>
     <table class="weap" style="margin-top:10px"><thead><tr><th>Roll</th><th>Critical Hit Chance</th></tr></thead>
       <tbody><tr><td>2–7</td><td>0</td></tr><tr><td>8–9</td><td>1</td></tr><tr><td>10–11</td><td>2</td></tr><tr><td>12</td><td>3 / Limb Blown Off</td></tr></tbody></table></div>`;
 }
