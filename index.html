@@ -45,6 +45,7 @@
   nav.tabs { position:fixed; left:0; right:0; bottom:0; z-index:5; display:flex; gap:8px; padding:8px 10px calc(8px + env(safe-area-inset-bottom)); background:var(--bg); border-top:1px solid var(--line); }
   nav.tabs button { flex:1; white-space:nowrap; padding-left:2px; padding-right:2px; font-size:15px; }
   .seg { display:flex; gap:8px; margin-top:8px; } .seg button { flex:1; }
+  .seg button.on.heal { background:var(--ok); border-color:var(--ok); }
   nav.tabs button.on, .seg button.on { background:var(--acc); color:#000; border-color:var(--acc); font-weight:600; }
   main { padding-bottom:80px !important; }
   summary { min-height:32px; display:flex; align-items:center; gap:6px; cursor:pointer; }
@@ -54,17 +55,6 @@
   #critloc, .pop { position:fixed; left:0; right:0; bottom:0; z-index:11; max-height:80vh; overflow-y:auto; margin:0;
     border-radius:16px 16px 0 0; padding-bottom:calc(14px + env(safe-area-inset-bottom)); }
   #critloc .row, .pop .row { position:sticky; top:-10px; z-index:1; background:var(--card); margin:-10px 0 0; padding:10px 0 6px; }
-  #dial { position:fixed; inset:0; z-index:20; background:#000a; display:none; touch-action:none; }
-  #dial.on { display:block; }
-  #dial svg { position:absolute; width:150px; height:150px; transform:translate(-50%,-50%); overflow:visible; }
-  #dial .ring { fill:var(--card); stroke:var(--line); stroke-width:14; }
-  #dial .arc { fill:none; stroke:var(--bad); stroke-width:14; stroke-linecap:round; }
-  #dial .arc.heal { stroke:var(--ok); }
-  #dial .num.hurt { fill:var(--bad); } #dial .num.heal { fill:var(--ok); }
-  #dial .knob { fill:var(--acc); }
-  #dial text { text-anchor:middle; fill:var(--fg); }
-  #dial .num { font-size:46px; font-weight:700; }
-  #dial .cap { font-size:12px; fill:var(--dim); }
   .slots { margin-top:8px; display:grid; gap:4px; }
   .slot { display:flex; align-items:center; gap:8px; min-height:40px; padding:0 10px; border-radius:8px; background:var(--bg); border:1px solid var(--line); }
   .slot.hit { text-decoration:line-through; color:var(--bad); border-color:var(--bad); }
@@ -113,7 +103,6 @@
 <body>
 <header><button id="back" hidden>‹</button><h1 id="title">Mech Tracker</h1><span id="hdr"></span></header>
 <main id="app"></main>
-<div id="dial"></div>
 
 <script>
 const LOC_NAMES = { HD:'Head', CT:'Center Torso', LT:'Left Torso', RT:'Right Torso', LA:'Left Arm', RA:'Right Arm',
@@ -354,10 +343,28 @@ function lostItems(u, rx, size) {
   return lost.size;
 }
 
+// All slots [[loc, i], ...] of the item at l:i: one crit on any of them destroys the whole item (rules p. 92).
+// Weapons come from wcrit; other equipment is a run of same-name slots. Engine, gyro, actuators,
+// sensors, life support, cockpit and ammo bins take hits slot by slot.
+// ponytail: two identical adjacent items of unknown size merge into one; add sizes when it matters
+function compOf(u, l, i) {
+  i = +i;
+  for (const ws of Object.values(u.m.wcrit || {})) for (const sl of ws) if (sl.some(([a, b]) => a === l && b === i)) return sl;
+  const sl = u.m.slots[l], n = slotName(sl[i]);
+  const size = sl[i].n || /Engine|Gyro|Actuator|Shoulder|Hip|Sensors|Life Support|Cockpit/.test(n) ? 1
+    : /Heat ?Sink/.test(n) ? (/Double|Laser/.test(n) ? (/^Clan/.test(u.m.tech) ? 2 : 3) : 1)
+    : /Jump Jet/.test(n) ? (/Improved/.test(n) ? 2 : 1) : Infinity;
+  let start = i;
+  for (let j = 0; j <= i; j++) if (slotName(sl[j]) === n && (j === 0 || slotName(sl[j - 1]) !== n || j - start >= size)) start = j;
+  const out = [];
+  for (let j = start; j < start + size && slotName(sl[j]) === n; j++) out.push([l, j]);
+  return out;
+}
+
 // dissipation and engine heat from destroyed parts
 function heatInfo(u) {
   const m = u.m, dbl = /double|laser/i.test(m.hs);
-  const lost = lostItems(u, /Heat Sink/, n => /Double|Laser/.test(n) ? (/^Clan/.test(m.tech) ? 2 : 3) : 1);
+  const lost = lostItems(u, /Heat ?Sink/, n => /Double|Laser/.test(n) ? (/^Clan/.test(m.tech) ? 2 : 3) : 1);
   const engine = Object.entries(m.slots).reduce((a, [l, sl]) => a + sl.filter((s, i) => /Engine/.test(slotName(s)) && slotState(u, l, i) === 2).length, 0);
   return { cap: Math.max(0, (parseInt(m.hs) || 0) - lost) * (dbl ? 2 : 1), lost, engine: 5 * Math.min(engine, 3) };
 }
@@ -526,7 +533,7 @@ for (const [k, v] of Object.entries(LEFT)) {
 Object.assign(SHAPES, { FLL: SHAPES.LA, FRL: SHAPES.RA, RLL: SHAPES.LL, RRL: SHAPES.RL });
 const REAR_OF = { RTL:'LT', RTC:'CT', RTR:'RT' };
 const MIRROR_OF = { RT:'LT', RA:'LA', RL:'LL', RTR:'RTL', FRL:'LA', RRL:'LL' };
-let tab = 'data', critLoc = null, phaseLog = null;  // critLoc: location picked on the Crits tab; phaseLog: End Phase summary
+let tab = 'data', critLoc = null, phaseLog = null, heal = false;  // critLoc: location picked on the Crits tab; phaseLog: End Phase summary
 
 function inside([x, y], poly) {
   let c = false;
@@ -629,7 +636,7 @@ function sheet() {
   const popTop = $('#critloc')?.scrollTop;  // keep the pop-up's scroll when a slot tap re-renders
   app.innerHTML = `
     ${tab === 'armor' || tab === 'is' ? `<div class="card">${diagram(u, tab === 'armor' ? 'armor' : 'is')}
-      <div class="dim" style="text-align:center">Tap: −1 · Hold and circle: ↻ damage, ↺ restore</div></div>` : ''}
+      <div class="seg"><button data-heal="0" class="${heal ? '' : 'on'}">−1 Damage</button><button data-heal="1" class="${heal ? 'on heal' : ''}">+1 Repair</button></div></div>` : ''}
     ${tab === 'data' ? mechData(u) : ''}
     ${tab === 'crit' ? critTable(u) : ''}
     ${phaseLog ? `<div class="backdrop" data-endclose></div><div class="card pop">
@@ -638,6 +645,7 @@ function sheet() {
     <nav class="tabs">${[['data', 'Mech Data'], ['armor', 'Armor'], ['is', 'Internal'], ['crit', 'Crits']].map(([k, t]) => `<button data-tab="${k}" class="${tab === k ? 'on' : ''}">${t}</button>`).join('')}</nav>`;
 
   bind(app);
+  app.querySelectorAll('[data-heal]').forEach(b => b.onclick = () => { heal = b.dataset.heal === '1'; sheet(); });
   app.querySelectorAll('[data-tab]').forEach(b => b.onclick = () => { tab = b.dataset.tab; critLoc = null; sheet(); });
   if (tab === 'armor' || tab === 'is') zoneGestures(app.querySelector('.diagram'));
   if (tab === 'crit') app.querySelector('.diagram').onclick = e => {
@@ -718,8 +726,9 @@ function critTable(u) {
     for (const [l, i] of sl) if (sl.filter(([l2]) => l2 === l).length > 1) multi.add(l + ':' + i);
   const count = (rx, st) => Object.entries(m.slots).reduce((n, [l, sl]) => n + sl.filter((s, i) => slotState(u, l, i) === st && rx.test(name(s))).length, 0);
   const row = (l, i) => {
-    const s = (m.slots[l] || [])[i], k = l + i, hit = slotState(u, l, i), inert = s && INERT.test(name(s));
+    const s = (m.slots[l] || [])[i], k = l + i, inert = s && INERT.test(name(s));
     if (!s) return `<div class="slot empty"><span class="dim">${i % 6 + 1}</span><span class="n">Roll Again</span></div>`;
+    const hit = Math.max(...compOf(u, l, i).map(([a, b]) => slotState(u, a, b)));
     return `<div class="slot ${['', 'pend', 'hit'][hit]} ${inert ? 'inert' : 'crit'} ${multi.has(l + ':' + i) ? 'multi' : ''}" ${inert || hit === 2 ? '' : `data-slot="${l}:${i}"`}>
       <span class="dim">${i % 6 + 1}</span><span class="n">${esc(name(s))}</span>
       ${s.n ? `<button data-ammo="${k}:-1">−</button><button data-ammo="${k}:set">${u.ammo[k]}</button>` : ''}
@@ -756,7 +765,9 @@ function bind(root) {
   root.querySelectorAll('[data-slot]').forEach(el => el.onclick = e => {
     if (e.target.tagName === 'BUTTON') return;
     const [l, i] = el.dataset.slot.split(':');
-    change(() => { (u.hits[l] ??= [])[i] = u.hits[l][i] ? 0 : 1; });  // tap again clears a hit this turn; applied hits only via Undo
+    // tap again (on any slot of the item) clears its hit this turn; applied hits only via Undo
+    const comp = compOf(u, l, i), on = comp.some(([a, b]) => slotState(u, a, b) === 1);
+    change(() => { if (on) comp.forEach(([a, b]) => { if (u.hits[a]?.[b] === 1) u.hits[a][b] = 0; }); else (u.hits[l] ??= [])[i] = 1; });
   });
   root.querySelectorAll('[data-ammo]').forEach(b => b.onclick = () => {
     const [k, d] = b.dataset.ammo.split(':');
@@ -765,73 +776,13 @@ function bind(root) {
   });
 }
 
-// Zone input: tap = 1 damage; hold = rotary dial, clockwise +1 per STEP degrees, release to apply.
-const HOLD_MS = 350, STEP = 360, DIAL_R = 80;  // STEP: degrees per point; DIAL_R in SVG units
-let dialOn = false;
-document.addEventListener('touchmove', e => { if (dialOn) e.preventDefault(); }, { passive: false });  // no scrolling while dialing
-
-function hitZone(loc, rear, n) {
-  navigator.vibrate?.(15);
-  change(() => applyDamage(cur, loc, n, rear, tab === 'is'));
-}
-
+// Zone input: tap = 1 damage, or 1 repair while the Repair toggle is on.
 function zoneGestures(svg) {
-  svg.oncontextmenu = e => e.preventDefault();
-  svg.onpointerdown = e => {
+  svg.onclick = e => {
     const g = e.target.closest('[data-loc]');
-    if (!g || e.button > 0) return;
-    const loc = g.dataset.loc, rear = g.dataset.rear === '1', x0 = e.clientX, y0 = e.clientY;
-    let dial = null;
-    const timer = setTimeout(() => dial = openDial(x0, y0, loc, rear), HOLD_MS);
-    const move = ev => {
-      if (dial) dial.move(ev.clientX, ev.clientY);
-      else if (Math.hypot(ev.clientX - x0, ev.clientY - y0) > 10) end(false);  // finger moved: it's a scroll
-    };
-    const end = apply => {
-      clearTimeout(timer);
-      removeEventListener('pointermove', move); removeEventListener('pointerup', up); removeEventListener('pointercancel', cancel);
-      const n = dial ? dial.close() : 1;
-      if (apply && n) hitZone(loc, rear, n);
-    };
-    const up = () => end(true), cancel = () => end(false);
-    addEventListener('pointermove', move); addEventListener('pointerup', up); addEventListener('pointercancel', cancel);
-  };
-}
-
-function openDial(x, y, loc, rear) {
-  const el = $('#dial'), internal = tab === 'is', C = 2 * Math.PI * DIAL_R;
-  const cx = Math.min(Math.max(x, DIAL_R + 16), innerWidth - DIAL_R - 16);
-  const cy = Math.min(Math.max(y, DIAL_R + 16), innerHeight - DIAL_R - 16);
-  const key = internal ? loc : rear ? REAR[loc] : loc, kind = internal ? 'is' : 'armor';
-  let total = 0, last = null, start = null, value = 0;  // >0 damage, <0 restore
-  // ponytail: clamped to this zone alone, so the dial never carries damage into the next location
-  const hi = cur[kind][key], lo = cur[kind][key] - cur.m[kind][key];
-  const draw = () => {
-    const after = structuredClone(cur);
-    applyDamage(after, loc, value, rear, internal);
-    const turn = Math.abs(total) % 360, a = ((start ?? -90) + total) * Math.PI / 180;  // knob sits at the arc's end
-    el.innerHTML = `<svg style="left:${cx}px;top:${cy}px" viewBox="-100 -100 200 200">
-      <circle r="${DIAL_R}" class="ring"/>
-      <circle r="${DIAL_R}" class="arc ${value < 0 ? 'heal' : ''}" stroke-dasharray="${value ? turn / 360 * C : 0} ${C}" transform="rotate(${start ?? -90}) scale(1 ${total < 0 ? -1 : 1})"/>
-      <circle cx="${DIAL_R * Math.cos(a)}" cy="${DIAL_R * Math.sin(a)}" r="9" class="knob"/>
-      <text y="-34" class="cap">${key}${rear ? ' rear' : ''} ${internal ? 'structure' : 'armor'}</text>
-      <text y="16" class="num ${value < 0 ? 'heal' : value ? 'hurt' : ''}">${value > 0 ? '−' + value : value < 0 ? '+' + -value : '0'}</text>
-      <text y="42" class="cap">${value ? `${cur[kind][key]} → ${after[kind][key]}` : '↻ damage · ↺ restore'}</text></svg>`;
-  };
-  dialOn = true; el.classList.add('on'); navigator.vibrate?.(10); draw();
-  return {
-    move(px, py) {
-      if (Math.hypot(px - cx, py - cy) < 20) return;  // too close to the centre for a stable angle
-      const ang = Math.atan2(py - cy, px - cx) * 180 / Math.PI;
-      if (last !== null) total += ((ang - last + 540) % 360) - 180;
-      else start = ang;  // the arc grows from where the finger began
-      last = ang;
-      total = Math.min(Math.max(total, (lo - 0.99) * STEP), (hi + 0.99) * STEP);  // stop at the ends, reverse instantly
-      const v = Math.trunc(total / STEP);
-      if (v !== value) { value = v; navigator.vibrate?.(5); }
-      draw();
-    },
-    close() { dialOn = false; el.classList.remove('on'); el.innerHTML = ''; return value; },
+    if (!g) return;
+    navigator.vibrate?.(15);
+    change(() => applyDamage(cur, g.dataset.loc, heal ? -1 : 1, g.dataset.rear === '1', tab === 'is'));
   };
 }
 
