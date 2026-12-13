@@ -82,6 +82,9 @@
   .cols { display:grid; grid-template-columns:auto 1fr; gap:14px; }
   dl { display:grid; grid-template-columns:auto 1fr; gap:2px 8px; margin:0 0 8px; font-size:14px; }
   dt { font-weight:600; white-space:nowrap; } dd { margin:0; } dt.h { grid-column:span 2; }
+  table.kv { width:100%; border-collapse:collapse; font-size:14px; }
+  .kv th { text-align:left; font-weight:600; white-space:nowrap; padding:6px 12px 6px 0; width:1%; }
+  .kv td { padding:6px 0; } .kv tr + tr > * { border-top:1px solid var(--line); }
 </style>
 </head>
 <body>
@@ -526,11 +529,10 @@ function mechData(u) {
   </div>
   <div class="card"><h2>'Mech Data</h2>
     <div class="type"><b>Type:</b> ${esc(m.name)}</div>
-    <div class="cols">
-      <dl><dt class="h">Movement Points</dt>${kv('Walking', m.walk)}${kv('Running', m.run)}${kv('Jumping', m.jump)}</dl>
-      <dl>${kv('Tonnage', m.tons)}${kv('Tech Base', m.tech)}${kv('Rules Level', m.rules)}${kv('Role', m.role)}</dl>
-    </div>
-    <dl>${kv('Engine Type', m.engine.replace(/ Engine$/, ''))}<dt>Battle Value</dt><dd id="bv">${bvText(u)}</dd></dl>
+    <table class="kv">${[['Movement <span class="dim">(W / R / J)</span>', `${m.walk} / ${m.run} / ${m.jump}`], ['Tonnage', m.tons],
+      ['Tech Base', m.tech], ['Rules Level', m.rules], ['Role', m.role], ['Engine Type', m.engine.replace(/ Engine$/, '')]]
+      .map(([k, v]) => `<tr><th>${k}</th><td>${esc(v === '' || v == null ? '—' : v)}</td></tr>`).join('')}
+      <tr><th>Battle Value</th><td id="bv">${bvText(u)}</td></tr></table>
   </div>
   <div class="card"><h2>Weapons &amp; Equipment Inventory</h2>
     <table class="weap" style="margin-top:6px"><thead><tr><th>Qty</th><th>Type</th><th>Loc</th><th>Ht</th><th>Dmg</th><th>Min</th><th>S</th><th>M</th><th>L</th></tr></thead>
