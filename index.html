@@ -1,0 +1,244 @@
+<!DOCTYPE html>
+<html lang="uk">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#16181d">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<link rel="manifest" href="manifest.json">
+<link rel="icon" href="icon.svg">
+<title>Mech Tracker</title>
+<style>
+  :root { --bg:#16181d; --card:#22252d; --line:#343844; --fg:#e8e8ea; --dim:#8b8f9a; --acc:#f0a020; --bad:#e5484d; --ok:#46a758; }
+  * { box-sizing:border-box; -webkit-tap-highlight-color:transparent; }
+  body { margin:0; background:var(--bg); color:var(--fg); font:16px/1.35 system-ui,-apple-system,sans-serif; padding-bottom:env(safe-area-inset-bottom); }
+  main { max-width:640px; margin:0 auto; padding:0 10px 40px; }
+  header { position:sticky; top:0; z-index:5; background:var(--bg); padding:calc(8px + env(safe-area-inset-top)) 10px 8px; display:flex; gap:8px; align-items:center; border-bottom:1px solid var(--line); }
+  header h1 { font-size:18px; margin:0; flex:1; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+  button { font:inherit; color:var(--fg); background:var(--card); border:1px solid var(--line); border-radius:10px; min-height:44px; min-width:44px; padding:0 12px; }
+  button:active { background:var(--line); }
+  button.acc { background:var(--acc); color:#000; border-color:var(--acc); font-weight:600; }
+  button.bad { color:var(--bad); }
+  input { font:inherit; width:100%; padding:12px; border-radius:10px; border:1px solid var(--line); background:var(--card); color:var(--fg); }
+  .card { background:var(--card); border:1px solid var(--line); border-radius:12px; padding:10px; margin:10px 0; }
+  .row { display:flex; gap:8px; align-items:center; }
+  .grow { flex:1; min-width:0; }
+  .dim { color:var(--dim); font-size:14px; }
+  .list .card { display:flex; align-items:center; gap:8px; }
+  .big { font-size:28px; font-weight:700; min-width:56px; text-align:center; }
+  .stat { display:inline-block; margin-right:12px; }
+  .bar { height:6px; background:var(--line); border-radius:3px; overflow:hidden; margin-top:4px; }
+  .bar i { display:block; height:100%; background:var(--ok); }
+  .loc.dead { opacity:.45; }
+  .loc h3 { margin:0; font-size:17px; }
+  .vals { display:grid; grid-template-columns:auto 1fr auto auto; gap:6px 8px; align-items:center; margin-top:8px; }
+  .vals b { font-size:20px; text-align:right; min-width:64px; }
+  .vals button { min-width:44px; padding:0; }
+  .slots { margin-top:8px; display:grid; gap:4px; }
+  .slot { display:flex; align-items:center; gap:8px; min-height:40px; padding:0 10px; border-radius:8px; background:var(--bg); border:1px solid var(--line); }
+  .slot.hit { text-decoration:line-through; color:var(--bad); border-color:var(--bad); }
+  .slot.empty { color:var(--dim); }
+  .slot .n { flex:1; }
+  .slot button { min-height:34px; min-width:38px; }
+  .pips { display:flex; gap:6px; }
+  .pip { width:40px; height:40px; border-radius:8px; border:1px solid var(--line); background:var(--bg); display:flex; align-items:center; justify-content:center; font-size:13px; color:var(--dim); }
+  .pip.on { background:var(--bad); color:#fff; border-color:var(--bad); }
+  .heat-hot { color:var(--bad); }
+  dialog { background:var(--card); color:var(--fg); border:1px solid var(--line); border-radius:14px; width:min(92vw,420px); padding:14px; }
+  dialog::backdrop { background:#000a; }
+  .grid { display:grid; grid-template-columns:repeat(5,1fr); gap:8px; margin:10px 0; }
+  .seg { display:flex; gap:6px; margin-top:8px; }
+  .seg button.on { background:var(--acc); color:#000; border-color:var(--acc); }
+  ul.weap { margin:6px 0 0; padding-left:18px; font-size:14px; color:var(--dim); }
+</style>
+</head>
+<body>
+<header><button id="back" hidden>‹</button><h1 id="title">Mech Tracker</h1><span id="hdr"></span></header>
+<main id="app"></main>
+<dialog id="dmg"></dialog>
+
+<script>
+const LOC_NAMES = { HD:'Голова', CT:'Центр. торс', LT:'Лів. торс', RT:'Прав. торс', LA:'Ліва рука', RA:'Права рука',
+  LL:'Ліва нога', RL:'Права нога', FLL:'Перед. ліва нога', FRL:'Перед. права нога', RLL:'Задня ліва нога', RRL:'Задня права нога' };
+const ORDER = ['HD','LA','LT','CT','RT','RA','LL','RL','FLL','FRL','RLL','RRL'];
+const TRANSFER = { LA:'LT', LL:'LT', FLL:'LT', RLL:'LT', RA:'RT', RL:'RT', FRL:'RT', RRL:'RT', LT:'CT', RT:'CT' };
+const REAR = { CT:'RTC', LT:'RTL', RT:'RTR' };
+// Total Warfare heat scale, [threshold, effect]
+const HEAT = [[30,'автовимкнення'],[28,'вибух боєкомплекту 8+'],[26,'вимкнення 10+'],[25,'−5 MP'],[24,'+4 до влучання'],
+  [23,'вибух БК 6+'],[22,'вимкнення 8+'],[20,'−4 MP'],[19,'вибух БК 4+'],[18,'вимкнення 6+'],[17,'+3 до влучання'],
+  [15,'−3 MP'],[14,'вимкнення 4+'],[13,'+2 до влучання'],[10,'−2 MP'],[8,'+1 до влучання'],[5,'−1 MP']];
+const CONSCIOUS = ['', '3+', '5+', '7+', '10+', '11+', 'загинув'];
+
+const $ = s => document.querySelector(s);
+const app = $('#app');
+let units = JSON.parse(localStorage.getItem('units') || '[]');
+let mechs = null, cur = null, open = new Set(), undo = [];
+const save = () => localStorage.setItem('units', JSON.stringify(units));
+const esc = s => String(s).replace(/[&<>"]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+
+function newUnit(m) {
+  const ammo = {};
+  for (const [loc, sl] of Object.entries(m.slots))
+    sl.forEach((s, i) => { if (s && s.n) ammo[loc + i] = s.ammo ?? 0; });
+  return { id: Date.now(), m, armor: { ...m.armor }, is: { ...m.is }, hits: {}, ammo, heat: 0, pilot: 0 };
+}
+
+// one undo step per user action, per unit
+function change(fn) { undo.push(JSON.stringify(cur)); if (undo.length > 50) undo.shift(); fn(); save(); sheet(); }
+
+function applyDamage(u, loc, n, rear) {
+  while (n > 0 && loc) {
+    const ak = rear && REAR[loc] ? REAR[loc] : loc;
+    const a = Math.min(u.armor[ak], n); u.armor[ak] -= a; n -= a;
+    const s = Math.min(u.is[loc], n); u.is[loc] -= s; n -= s;
+    if (u.is[loc] === 0) {
+      const arm = { LT:'LA', RT:'RA' }[loc];  // side torso destroyed takes the arm with it
+      if (arm && arm in u.is) { u.armor[arm] = 0; u.is[arm] = 0; }
+      loc = TRANSFER[loc];
+    }
+  }
+}
+
+function header(title, back, extra = '') {
+  $('#title').textContent = title;
+  $('#back').hidden = !back;
+  $('#back').onclick = back;
+  $('#hdr').innerHTML = extra;
+}
+
+function pct(u) {
+  const t = o => Object.values(o).reduce((a, b) => a + b, 0);
+  return Math.round(100 * (t(u.armor) + t(u.is)) / (t(u.m.armor) + t(u.m.is)));
+}
+
+function roster() {
+  cur = null; undo = [];
+  header('Mech Tracker', null);
+  app.innerHTML = `<div class="list">${units.map((u, i) => `
+    <div class="card" data-i="${i}">
+      <div class="grow"><b>${esc(u.m.name)}</b><div class="dim">${u.m.tons} т · тепло ${u.heat} · ${pct(u)}%</div>
+      <div class="bar"><i style="width:${pct(u)}%"></i></div></div>
+      <button class="bad" data-del="${i}">✕</button>
+    </div>`).join('')}</div>
+    <button class="acc" id="add" style="width:100%;margin-top:10px">+ Додати меха</button>`;
+  app.querySelectorAll('[data-i]').forEach(el => el.onclick = e => {
+    if (e.target.dataset.del) {
+      if (confirm('Видалити ' + units[e.target.dataset.del].m.name + '?')) { units.splice(e.target.dataset.del, 1); save(); roster(); }
+      return;
+    }
+    cur = units[el.dataset.i]; open = new Set(); sheet();
+  });
+  $('#add').onclick = search;
+}
+
+async function search() {
+  header('Додати меха', roster);
+  app.innerHTML = `<input id="q" placeholder="Atlas AS7-D, Hunchback…" autocomplete="off"><div id="res" class="list"><p class="dim">Завантаження…</p></div>`;
+  mechs ??= await (await fetch('mechs.json')).json();
+  const q = $('#q');
+  const draw = () => {
+    const words = q.value.toLowerCase().split(/\s+/).filter(Boolean);
+    const hits = mechs.filter(m => words.every(w => m.name.toLowerCase().includes(w))).slice(0, 60);
+    $('#res').innerHTML = hits.map(m => `<div class="card" data-n="${esc(m.name)}"><div class="grow"><b>${esc(m.name)}</b>
+      <div class="dim">${m.tons} т · ${esc(m.tech)} · ${m.walk}/${m.run}/${m.jump} · ${esc(m.year)}</div></div></div>`).join('')
+      || '<p class="dim">Нічого не знайдено</p>';
+    $('#res').querySelectorAll('[data-n]').forEach(el => el.onclick = () => {
+      cur = newUnit(mechs.find(m => m.name === el.dataset.n));
+      units.push(cur); save(); open = new Set(); sheet();
+    });
+  };
+  q.oninput = draw; draw(); q.focus();
+}
+
+function sheet() {
+  const u = cur, m = u.m;
+  header(m.name, roster, `<button id="undo" ${undo.length ? '' : 'disabled'}>↶</button>`);
+  $('#undo').onclick = () => { const i = units.indexOf(cur); cur = units[i] = JSON.parse(undo.pop()); save(); sheet(); };
+  const heatFx = HEAT.filter(([t]) => u.heat >= t).map(([, e]) => e).join(', ');
+  const locs = ORDER.filter(l => l in m.is);
+  app.innerHTML = `
+    <div class="card">
+      <div class="dim"><span class="stat">${m.tons} т</span><span class="stat">MP ${m.walk}/${m.run}/${m.jump}</span><span class="stat">${esc(m.hs)}</span></div>
+      <div class="row" style="margin-top:8px"><span class="grow">Тепло</span>
+        <button data-heat="-1">−</button><span class="big ${u.heat >= 5 ? 'heat-hot' : ''}">${u.heat}</span><button data-heat="1">+</button></div>
+      ${heatFx ? `<div class="dim heat-hot" style="margin-top:6px">${heatFx}</div>` : ''}
+      <div class="row" style="margin-top:10px"><span class="grow">Пілот <span class="dim">${u.pilot ? 'свідомість ' + CONSCIOUS[u.pilot] : ''}</span></span></div>
+      <div class="pips" style="margin-top:6px">${[1,2,3,4,5,6].map(i => `<div class="pip ${u.pilot >= i ? 'on' : ''}" data-pilot="${i}">${CONSCIOUS[i] === 'загинув' ? '☠' : CONSCIOUS[i]}</div>`).join('')}</div>
+      ${m.weapons.length ? `<ul class="weap">${m.weapons.map(w => `<li>${esc(w)}</li>`).join('')}</ul>` : ''}
+    </div>
+    ${locs.map(l => locCard(u, l)).join('')}`;
+
+  app.querySelectorAll('[data-heat]').forEach(b => b.onclick = () => change(() => u.heat = Math.max(0, u.heat + +b.dataset.heat)));
+  app.querySelectorAll('[data-pilot]').forEach(b => b.onclick = () => change(() => u.pilot = u.pilot == b.dataset.pilot ? b.dataset.pilot - 1 : +b.dataset.pilot));
+  app.querySelectorAll('[data-adj]').forEach(b => b.onclick = () => {
+    const [kind, key, d] = b.dataset.adj.split(':'), max = (kind === 'armor' ? m.armor : m.is)[key];
+    change(() => u[kind][key] = Math.min(max, Math.max(0, u[kind][key] + +d)));
+  });
+  app.querySelectorAll('[data-hitloc]').forEach(b => b.onclick = () => damageDialog(b.dataset.hitloc));
+  app.querySelectorAll('[data-crits]').forEach(b => b.onclick = () => { const l = b.dataset.crits; open.has(l) ? open.delete(l) : open.add(l); sheet(); });
+  app.querySelectorAll('[data-slot]').forEach(el => el.onclick = e => {
+    if (e.target.tagName === 'BUTTON') return;
+    const [l, i] = el.dataset.slot.split(':');
+    change(() => { (u.hits[l] ??= [])[i] = !u.hits[l][i]; });
+  });
+  app.querySelectorAll('[data-ammo]').forEach(b => b.onclick = () => {
+    const [k, d] = b.dataset.ammo.split(':');
+    if (d === 'set') { const v = prompt('Пострілів:', u.ammo[k]); if (v !== null && !isNaN(+v)) change(() => u.ammo[k] = Math.max(0, +v)); }
+    else change(() => u.ammo[k] = Math.max(0, u.ammo[k] + +d));
+  });
+}
+
+function valRow(u, kind, key, label) {
+  const max = (kind === 'armor' ? u.m.armor : u.m.is)[key];
+  return `<span class="dim">${label}</span><div class="bar"><i style="width:${max ? 100 * u[kind][key] / max : 0}%"></i></div>
+    <b>${u[kind][key]}<span class="dim">/${max}</span></b>
+    <div class="row"><button data-adj="${kind}:${key}:-1">−</button><button data-adj="${kind}:${key}:1">+</button></div>`;
+}
+
+function locCard(u, l) {
+  const dead = u.is[l] === 0, rear = REAR[l], hits = u.hits[l] || [];
+  const slots = u.m.slots[l] || [];
+  const nHits = hits.filter(Boolean).length;
+  return `<div class="card loc ${dead ? 'dead' : ''}">
+    <div class="row"><h3 class="grow">${LOC_NAMES[l]} <span class="dim">${l}${dead ? ' · знищено' : ''}</span></h3>
+      <button class="acc" data-hitloc="${l}">Урон</button></div>
+    <div class="vals">
+      ${valRow(u, 'armor', l, 'Броня')}
+      ${rear ? valRow(u, 'armor', rear, 'Тил') : ''}
+      ${valRow(u, 'is', l, 'Структ.')}
+    </div>
+    <button data-crits="${l}" style="width:100%;margin-top:8px">${open.has(l) ? '▾' : '▸'} Крити ${nHits ? `<span style="color:var(--bad)">(${nHits})</span>` : ''}</button>
+    ${open.has(l) ? `<div class="slots">${slots.map((s, i) => {
+      const name = s && s.n ? s.n : s, k = l + i;
+      return `<div class="slot ${hits[i] ? 'hit' : ''} ${s ? '' : 'empty'}" data-slot="${l}:${i}">
+        <span class="dim">${i + 1}</span><span class="n">${esc(name || '— порожньо —')}</span>
+        ${s && s.n ? `<button data-ammo="${k}:-1">−</button><button data-ammo="${k}:set">${u.ammo[k]}</button>` : ''}
+      </div>`;
+    }).join('')}</div>` : ''}
+  </div>`;
+}
+
+function damageDialog(loc) {
+  const d = $('#dmg');
+  let rear = false;
+  const draw = () => {
+    d.innerHTML = `<div class="row"><b class="grow">Урон: ${LOC_NAMES[loc]}</b><button id="x">✕</button></div>
+      ${REAR[loc] ? `<div class="seg"><button class="${rear ? '' : 'on'}" data-r="0">Фронт</button><button class="${rear ? 'on' : ''}" data-r="1">Тил</button></div>` : ''}
+      <div class="grid">${[1,2,3,4,5,6,7,8,9,10,12,15,20].map(n => `<button data-n="${n}">${n}</button>`).join('')}
+        <input id="cn" type="number" inputmode="numeric" placeholder="#" style="grid-column:span 2"></div>
+      <button class="acc" id="ok" style="width:100%">Застосувати</button>
+      <p class="dim">Надлишок урону переноситься всередину (рука/нога → торс → центр).</p>`;
+    d.querySelector('#x').onclick = () => d.close();
+    d.querySelectorAll('[data-r]').forEach(b => b.onclick = () => { rear = b.dataset.r === '1'; draw(); });
+    const hit = n => { if (n > 0) { d.close(); change(() => applyDamage(cur, loc, n, rear)); } };
+    d.querySelectorAll('[data-n]').forEach(b => b.onclick = () => hit(+b.dataset.n));
+    d.querySelector('#ok').onclick = () => hit(+d.querySelector('#cn').value);
+  };
+  draw(); d.showModal();
+}
+
+roster();
+if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js');
+</script>
+</body>
+</html>
