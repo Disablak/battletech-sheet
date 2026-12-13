@@ -47,9 +47,10 @@
   summary { min-height:32px; display:flex; align-items:center; gap:6px; cursor:pointer; }
   .diagram { -webkit-user-select:none; user-select:none; -webkit-touch-callout:none; }
   .backdrop { position:fixed; inset:0; z-index:10; background:#0009; }
-  #critloc { position:fixed; left:0; right:0; bottom:0; z-index:11; max-height:80vh; overflow-y:auto; margin:0;
+  .pop ul { margin:4px 0 0; padding-left:20px; line-height:1.7; }
+  #critloc, .pop { position:fixed; left:0; right:0; bottom:0; z-index:11; max-height:80vh; overflow-y:auto; margin:0;
     border-radius:16px 16px 0 0; padding-bottom:calc(14px + env(safe-area-inset-bottom)); }
-  #critloc .row { position:sticky; top:-10px; z-index:1; background:var(--card); margin:-10px 0 0; padding:10px 0 6px; }
+  #critloc .row, .pop .row { position:sticky; top:-10px; z-index:1; background:var(--card); margin:-10px 0 0; padding:10px 0 6px; }
   #dial { position:fixed; inset:0; z-index:20; background:#000a; display:none; touch-action:none; }
   #dial.on { display:block; }
   #dial svg { position:absolute; width:150px; height:150px; transform:translate(-50%,-50%); overflow:visible; }
@@ -64,7 +65,9 @@
   .slots { margin-top:8px; display:grid; gap:4px; }
   .slot { display:flex; align-items:center; gap:8px; min-height:40px; padding:0 10px; border-radius:8px; background:var(--bg); border:1px solid var(--line); }
   .slot.hit { text-decoration:line-through; color:var(--bad); border-color:var(--bad); }
+  .slot.pend { color:var(--bad); border-color:var(--bad); }  /* hit this turn, destroyed at End Phase */
   tr.dead td { text-decoration:line-through; color:var(--bad); }
+  tr.pend td { color:var(--bad); }
   .slot.empty { color:var(--dim); }
   .slot.inert { color:var(--dim); }  /* structure/armor/CASE: cannot take a crit */
   .slot.crit { font-weight:600; }
@@ -73,6 +76,7 @@
   .boxes { display:grid; grid-template-columns:auto auto; gap:6px 10px; align-items:center; justify-content:start; }
   .boxes i { display:inline-block; width:16px; height:16px; margin-right:4px; border-radius:50%; border:2px solid var(--dim); vertical-align:middle; }
   .boxes i.on { background:var(--bad); border-color:var(--bad); }
+  .boxes i.pend { border-color:var(--bad); }
   .slot .n { flex:1; }
   .slot button { min-height:34px; min-width:38px; }
   .pips { display:flex; gap:6px; }
@@ -88,9 +92,12 @@
   .field { display:block; font-size:13px; color:var(--dim); margin-bottom:8px; }
   .field input { margin-top:3px; padding:10px; }
   .scale { margin-top:10px; display:grid; gap:2px; font-size:13px; }
-  .scale div { display:flex; gap:10px; padding:3px 8px; border-radius:6px; color:var(--dim); }
+  .scale div { display:flex; gap:10px; padding:3px 8px; border-radius:6px; color:var(--dim);
+    border-left:4px solid var(--c); background:color-mix(in srgb, var(--c) 14%, transparent); }
   .scale b { width:22px; text-align:right; }
-  .scale div.on { background:#e5484d26; color:var(--fg); }
+  /* effect groups, colored like the rulebook's heat data table (p. 103) */
+  .scale .mv { --c:#46a758; } .scale .fire { --c:#e0603a; } .scale .shut { --c:#e5c53a; } .scale .ammo { --c:#4aa3df; }
+  .scale div.on { background:var(--c); color:#000; font-weight:700; }  /* highest reached row of its group: the one in effect */
   .cols { display:grid; grid-template-columns:auto 1fr; gap:14px; }
   dl { display:grid; grid-template-columns:auto 1fr; gap:2px 8px; margin:0 0 8px; font-size:14px; }
   dt { font-weight:600; white-space:nowrap; } dd { margin:0; } dt.h { grid-column:span 2; }
@@ -291,10 +298,14 @@ function weaponRows(u) {
     const s = weaponStats(m, name) || ['—', '—', '—', '—', '—', '—'], code = LOC_CODE[loc];
     // ponytail: rear-mounted if any slot in that location is "<name> (R)"; wrong only for front+rear pairs of one weapon
     const rear = (m.slots[code] || []).includes(name + ' (R)') ? ' (R)' : '';
-    // a weapon is destroyed when any of its crit slots is hit or a location it sits in is destroyed
-    const dead = (m.wcrit?.[w] || []).filter(sl => sl.some(([l, i]) => u.hits[l]?.[i] || u.is[l] === 0)).length
-      || (u.is[code] === 0 ? n : 0);
-    return `<tr class="${dead === n ? 'dead' : ''}"><td>${n}</td><td>${esc(raw)}${rear}${dead && dead < n ? ` <span class="heat-hot">· ${dead} destroyed</span>` : ''}</td><td>${code || esc(loc)}</td>${s.map(v => `<td>${esc(v)}</td>`).join('')}</tr>`;
+    // a weapon is destroyed when any of its crit slots is hit or a location it sits in is destroyed;
+    // 2 = destroyed (applied at an End Phase), 1 = hit this turn, destroyed at the next End Phase
+    const st = l => gone(u, l) ? 2 : u.is[l] === 0 ? 1 : 0;
+    const sts = (m.wcrit?.[w] || []).map(sl => Math.max(...sl.map(([l, i]) => Math.max(st(l), slotState(u, l, i)))));
+    let dead = sts.filter(x => x === 2).length, pend = sts.filter(x => x === 1).length;
+    if (!dead && !pend) [dead, pend] = [st(code) === 2 ? n : 0, st(code) === 1 ? n : 0];
+    const note = (dead === n || pend === n) ? '' : [dead && `${dead} destroyed`, pend && `${pend} hit`].filter(Boolean).join(', ');
+    return `<tr class="${dead === n ? 'dead' : dead + pend === n ? 'pend' : ''}"><td>${n}</td><td>${esc(raw)}${rear}${note ? ` <span class="heat-hot">· ${note}</span>` : ''}</td><td>${code || esc(loc)}</td>${s.map(v => `<td>${esc(v)}</td>`).join('')}</tr>`;
   }).join('');
 }
 
@@ -310,6 +321,73 @@ function newUnit(m) {
   for (const [loc, sl] of Object.entries(m.slots))
     sl.forEach((s, i) => { if (s && s.n) ammo[loc + i] = s.ammo ?? 0; });
   return { id: Date.now(), m, armor: { ...m.armor }, is: { ...m.is }, hits: {}, ammo, heat: 0, pilot: 0 };
+}
+
+// Crit slot state in u.hits: 1 = hit this turn (red), 2 or legacy true = destroyed at an End Phase (crossed out).
+// u.gone: locations that were already at 0 structure at the last End Phase.
+const slotState = (u, l, i) => { const v = u.hits[l]?.[i]; return v === 1 ? 1 : v ? 2 : 0; };
+const gone = (u, l) => u.is[l] === 0 && !!u.gone?.[l];
+const slotName = s => s && s.n ? s.n : s;
+const lostSlot = (u, l, i) => slotState(u, l, i) === 2 || gone(u, l);
+
+// Destroyed items matching rx. An item spans size(name) consecutive same-name slots, and one hit kills it.
+// ponytail: slot counts guessed by name (IS double sink 3, Clan 2, improved jump jet 2)
+function lostItems(u, rx, size) {
+  const lost = new Set();
+  for (const [l, sl] of Object.entries(u.m.slots)) {
+    let start = 0;
+    sl.forEach((s, i) => {
+      const n = slotName(s);
+      if (!rx.test(n)) return;
+      if (i === 0 || slotName(sl[i - 1]) !== n || i - start >= size(n)) start = i;
+      if (lostSlot(u, l, i)) lost.add(l + start);
+    });
+  }
+  return lost.size;
+}
+
+// dissipation and engine heat from destroyed parts
+function heatInfo(u) {
+  const m = u.m, dbl = /double|laser/i.test(m.hs);
+  const lost = lostItems(u, /Heat Sink/, n => /Double|Laser/.test(n) ? (/^Clan/.test(m.tech) ? 2 : 3) : 1);
+  const engine = Object.entries(m.slots).reduce((a, [l, sl]) => a + sl.filter((s, i) => /Engine/.test(slotName(s)) && slotState(u, l, i) === 2).length, 0);
+  return { cap: Math.max(0, (parseInt(m.hs) || 0) - lost) * (dbl ? 2 : 1), lost, engine: 5 * Math.min(engine, 3) };
+}
+
+// Walk / run / jump after destroyed legs, leg actuators, jump jets and heat (rules p. 90, 99, heat scale)
+function moveMP(u) {
+  const m = u.m;
+  let walk = m.walk, legs = 0;
+  for (const l in m.is) if (/^(LL|RL|FLL|FRL|RLL|RRL)$/.test(l)) {
+    if (gone(u, l)) legs++;
+    else walk -= (m.slots[l] || []).filter((s, i) => /^(Hip|Upper Leg|Lower Leg|Foot)/.test(slotName(s)) && slotState(u, l, i) === 2).length;
+  }
+  // ponytail: biped leg-loss rules applied to quads too
+  walk = legs >= 2 ? 0 : legs ? Math.min(1, m.walk) : Math.max(Math.min(1, m.walk), walk);
+  walk = Math.max(0, walk - [5, 10, 15, 20, 25].filter(t => u.heat >= t).length);
+  const jump = Math.max(0, m.jump - lostItems(u, /Jump Jet/, n => /Improved/.test(n) ? 2 : 1));
+  return [walk, Math.ceil(walk * 1.5), jump];
+}
+
+// End Phase: hits from this turn take effect, then this turn's heat and engine heat are added and heat dissipated
+// (heat effects start next turn, rules p. 103).
+// Returns summary lines for the pop-up.
+function endPhase(u) {
+  const mp0 = moveMP(u), heat0 = u.heat, lines = [];
+  for (const [l, sl] of Object.entries(u.hits)) sl.forEach((v, i) => {
+    if (v === 1) { sl[i] = 2; lines.push(`${slotName(u.m.slots[l][i])} (${l}) destroyed`); }
+  });
+  for (const l in u.is) if (u.is[l] === 0 && !u.gone?.[l]) lines.push(`${LOC_NAMES[l]} destroyed`);
+  u.gone = {};
+  for (const l in u.is) if (u.is[l] === 0) u.gone[l] = 1;
+  const h = heatInfo(u);
+  const turn = u.heatTurn || 0;
+  u.heat = Math.max(0, u.heat + turn + h.engine - h.cap);
+  u.heatTurn = 0;
+  const mp1 = moveMP(u);
+  if (mp0.join() !== mp1.join()) lines.push(`Movement ${mp0.join(' / ')} → ${mp1.join(' / ')}`);
+  lines.push(`Heat ${heat0}${turn ? ` ${turn > 0 ? '+' : '−'} ${Math.abs(turn)} this turn` : ''}${h.engine ? ` + ${h.engine} engine` : ''} − ${h.cap} dissipated → ${u.heat}`);
+  return lines;
 }
 
 // one undo step per user action, per unit
@@ -352,7 +430,7 @@ function pct(u) {
 }
 
 function roster() {
-  cur = null; undo = []; critLoc = null;
+  cur = null; undo = []; critLoc = null; phaseLog = null;
   header('Mech Tracker', null);
   app.innerHTML = `<div class="list">${units.map((u, i) => `
     <div class="card" data-i="${i}">
@@ -412,7 +490,7 @@ for (const [k, v] of Object.entries(LEFT)) {
 Object.assign(SHAPES, { FLL: SHAPES.LA, FRL: SHAPES.RA, RLL: SHAPES.LL, RRL: SHAPES.RL });
 const REAR_OF = { RTL:'LT', RTC:'CT', RTR:'RT' };
 const MIRROR_OF = { RT:'LT', RA:'LA', RL:'LL', RTR:'RTL', FRL:'LA', RRL:'LL' };
-let tab = 'data', critLoc = null;  // critLoc: location picked on the Crits tab
+let tab = 'data', critLoc = null, phaseLog = null;  // critLoc: location picked on the Crits tab; phaseLog: End Phase summary
 
 function inside([x, y], poly) {
   let c = false;
@@ -499,21 +577,26 @@ function diagram(u, kind, sel, pips = true) {
         <polygon points="${path(sh.poly)}"/>
         ${sh.deco ? `<polygon points="${path(sh.deco)}" class="${sh.visor ? 'visor' : ''}"/>` : ''}
         ${!pips ? '' : pts.map(([x, y], i) => `<circle cx="${x.toFixed(1)}" cy="${y.toFixed(1)}" r="${r}" class="${i < max - now ? 'lost' : ''}"/>`).join('')}
-        <text x="${sh.lbl[0]}" y="${sh.lbl[1]}" text-anchor="middle" class="lbl">${k}${pips ? ` <tspan class="${now < max ? 'hurt' : ''}">(${now}/${max})</tspan>` : ''}</text>
+        <text x="${sh.lbl[0]}" y="${sh.lbl[1]}" text-anchor="middle" class="lbl">${k}${pips ? ` <tspan class="${now < max ? 'hurt' : ''}">(${now}/${max})</tspan>`
+          : (u.hits[k] || []).some(Boolean) ? ` <tspan class="hurt">(${u.hits[k].filter(Boolean).length} crit)</tspan>` : ''}</text>
       </g>`;
     }).join('')}</svg>`;
 }
 
 function sheet() {
   const u = cur, m = u.m;
-  header(m.name, roster, `<button id="undo" ${undo.length ? '' : 'disabled'}>↶</button>`);
+  header(m.name, roster, `<button id="endph">End Phase</button> <button id="undo" ${undo.length ? '' : 'disabled'}>↶</button>`);
   $('#undo').onclick = () => { const i = units.indexOf(cur); cur = units[i] = JSON.parse(undo.pop()); save(); sheet(); };
+  $('#endph').onclick = () => change(() => phaseLog = endPhase(u));
   const popTop = $('#critloc')?.scrollTop;  // keep the pop-up's scroll when a slot tap re-renders
   app.innerHTML = `
     ${tab === 'armor' || tab === 'is' ? `<div class="card">${diagram(u, tab === 'armor' ? 'armor' : 'is')}
       <div class="dim" style="text-align:center">Tap: −1 · Hold and circle: ↻ damage, ↺ restore</div></div>` : ''}
     ${tab === 'data' ? mechData(u) : ''}
     ${tab === 'crit' ? critTable(u) : ''}
+    ${phaseLog ? `<div class="backdrop" data-endclose></div><div class="card pop">
+      <div class="row"><span class="grow"><b>End Phase</b></span><button data-endclose aria-label="Close">✕</button></div>
+      <ul>${phaseLog.map(t => `<li>${esc(t)}</li>`).join('')}</ul></div>` : ''}
     <nav class="tabs">${[['data', 'Mech Data'], ['armor', 'Armor'], ['is', 'Internal'], ['crit', 'Crits']].map(([k, t]) => `<button data-tab="${k}" class="${tab === k ? 'on' : ''}">${t}</button>`).join('')}</nav>`;
 
   bind(app);
@@ -524,6 +607,7 @@ function sheet() {
     if (!g) return;
     critLoc = g.dataset.loc; sheet();
   };
+  app.querySelectorAll('[data-endclose]').forEach(el => el.onclick = () => { phaseLog = null; sheet(); });
   if ($('#critloc')) {
     $('#critloc').scrollTop = popTop ?? 0;
     app.querySelectorAll('[data-close]').forEach(el => el.onclick = () => { critLoc = null; sheet(); });
@@ -538,7 +622,8 @@ function mechData(u) {
     ammo.set(s.n, [a[0] + u.ammo[l + i], a[1] + (s.ammo ?? 0)]);
   });
   const kv = (k, v) => `<dt>${k}</dt><dd>${esc(v === '' || v == null ? '—' : v)}</dd>`;
-  const sinks = parseInt(m.hs) || 0, cap = sinks * (/double|laser/i.test(m.hs) ? 2 : 1);
+  const h = heatInfo(u), [w, r, j] = moveMP(u), seen = new Set();
+  const mpText = `${w} / ${r} / ${j}` + (w !== m.walk || j !== m.jump ? ` (base ${m.walk} / ${m.run} / ${m.jump})` : '');
   return `<div class="card"><h2>Warrior Data</h2>
     <label class="field">Name <input data-field="pilotName" value="${esc(u.pilotName || '')}" placeholder="MechWarrior" autocomplete="off"></label>
     <div class="cols" style="grid-template-columns:1fr 1fr">
@@ -550,7 +635,7 @@ function mechData(u) {
   </div>
   <div class="card"><h2>'Mech Data</h2>
     <div class="type"><b>Type:</b> ${esc(m.name)}</div>
-    <table class="kv">${[['Movement <span class="dim">(W / R / J)</span>', `${m.walk} / ${m.run} / ${m.jump}`], ['Tonnage', m.tons],
+    <table class="kv">${[['Movement <span class="dim">(W / R / J)</span>', mpText], ['Tonnage', m.tons],
       ['Tech Base', m.tech], ['Rules Level', m.rules], ['Role', m.role], ['Engine Type', m.engine.replace(/ Engine$/, '')]]
       .map(([k, v]) => `<tr><th>${k}</th><td>${esc(v === '' || v == null ? '—' : v)}</td></tr>`).join('')}
       <tr><th>Battle Value</th><td id="bv">${bvText(u)}</td></tr></table>
@@ -563,11 +648,15 @@ function mechData(u) {
     <div class="dim" style="margin-top:8px">Ht — heat, Dmg — damage, Min/S/M/L — range in hexes. Spend ammo on the Crits tab.</div>
   </div>
   <div class="card"><h2>Heat</h2>
-    <dl>${kv('Heat Sinks', m.hs)}${kv('Dissipation', cap + ' per turn')}</dl>
-    <div class="row"><span class="grow"><b>Heat Level</b></span>
-      <button data-heat="-1">−</button><span class="big ${u.heat >= 5 ? 'heat-hot' : ''}">${u.heat}</span><button data-heat="1">+</button></div>
-    <button data-cool="${cap}" style="width:100%;margin-top:8px" ${u.heat ? '' : 'disabled'}>End of turn: dissipate −${cap}</button>
-    <div class="scale">${HEAT.map(([t, e]) => `<div class="${u.heat >= t ? 'on' : ''}"><b>${t}</b><span>${e}</span></div>`).join('')}</div>
+    <dl>${kv('Heat Sinks', m.hs + (h.lost ? ` (${h.lost} destroyed)` : ''))}${kv('Dissipation', h.cap + ' per turn')}${h.engine ? kv('Engine Hits', '+' + h.engine + ' per turn') : ''}</dl>
+    <div class="row"><span class="grow"><b>Heat Level</b></span><span class="big ${u.heat >= 5 ? 'heat-hot' : ''}" style="margin-right:52px">${u.heat}</span></div>
+    <div class="row"><span class="grow"><b>This Turn</b> <span class="dim">→ ${Math.max(0, u.heat + (u.heatTurn || 0) + h.engine - h.cap)} after End Phase</span></span>
+      <button data-heat="-1">−</button><span class="big ${u.heatTurn > 0 ? 'heat-hot' : ''}">${u.heatTurn > 0 ? '+' : ''}${u.heatTurn || 0}</span><button data-heat="1">+</button></div>
+    <div class="dim" style="margin-top:8px">Add heat from movement and weapons to This Turn. End Phase adds it and engine heat to the Heat Level, then dissipates; effects below follow the Heat Level.</div>
+    <div class="scale">${HEAT.map(([t, e]) => {  // HEAT runs high to low, so the first reached row per group is the one in effect
+      const c = /MP/.test(e) ? 'mv' : /to-hit/.test(e) ? 'fire' : /ammo/.test(e) ? 'ammo' : 'shut';
+      const on = u.heat >= t && !seen.has(c) && seen.add(c);
+      return `<div class="${c} ${on ? 'on' : ''}"><b>${t}</b><span>${e}</span></div>`; }).join('')}</div>
   </div>`;
 }
 
@@ -579,15 +668,15 @@ const INERT = /Endo|Ferro|CASE|TSM|Triple Strength|Stealth|Reactive|Reflective|H
 const BOXES = [['Engine Hits', /Engine/, 3], ['Gyro Hits', /Gyro/, 2], ['Sensor Hits', /^Sensors$/, 2], ['Life Support', /^Life Support$/, 1]];
 
 function critTable(u) {
-  const m = u.m, name = s => s && s.n ? s.n : s;
+  const m = u.m, name = slotName;
   const multi = new Set();  // "LA:4" slots of weapons that span 2+ slots in one location
   for (const ws of Object.values(m.wcrit || {})) for (const sl of ws)
     for (const [l, i] of sl) if (sl.filter(([l2]) => l2 === l).length > 1) multi.add(l + ':' + i);
-  const count = rx => Object.entries(m.slots).reduce((n, [l, sl]) => n + sl.filter((s, i) => u.hits[l]?.[i] && rx.test(name(s))).length, 0);
+  const count = (rx, st) => Object.entries(m.slots).reduce((n, [l, sl]) => n + sl.filter((s, i) => slotState(u, l, i) === st && rx.test(name(s))).length, 0);
   const row = (l, i) => {
-    const s = (m.slots[l] || [])[i], k = l + i, hit = u.hits[l]?.[i], inert = s && INERT.test(name(s));
+    const s = (m.slots[l] || [])[i], k = l + i, hit = slotState(u, l, i), inert = s && INERT.test(name(s));
     if (!s) return `<div class="slot empty"><span class="dim">${i % 6 + 1}</span><span class="n">Roll Again</span></div>`;
-    return `<div class="slot ${hit ? 'hit' : ''} ${inert ? 'inert' : 'crit'} ${multi.has(l + ':' + i) ? 'multi' : ''}" ${inert ? '' : `data-slot="${l}:${i}"`}>
+    return `<div class="slot ${['', 'pend', 'hit'][hit]} ${inert ? 'inert' : 'crit'} ${multi.has(l + ':' + i) ? 'multi' : ''}" ${inert || hit === 2 ? '' : `data-slot="${l}:${i}"`}>
       <span class="dim">${i % 6 + 1}</span><span class="n">${esc(name(s))}</span>
       ${s.n ? `<button data-ammo="${k}:-1">−</button><button data-ammo="${k}:set">${u.ammo[k]}</button>` : ''}
     </div>`;
@@ -602,22 +691,22 @@ function critTable(u) {
       : `<div class="blk">1–3</div><div class="slots">${idx.slice(0, 6).map(i => row(l, i)).join('')}</div>
          <div class="blk">4–6</div><div class="slots">${idx.slice(6).map(i => row(l, i)).join('')}</div>`}
   </div>` : ''}
-  <div class="card"><div class="boxes">${BOXES.map(([t, rx, max]) => { const n = count(rx);
-      return `<b>${t}</b><span>${Array.from({ length: max }, (_, i) => `<i class="${i < n ? 'on' : ''}"></i>`).join('')}</span>`; }).join('')}</div>
+  <div class="card"><div class="boxes">${BOXES.map(([t, rx, max]) => { const n = count(rx, 2), p = count(rx, 1);
+      return `<b>${t}</b><span>${Array.from({ length: max }, (_, i) => `<i class="${i < n ? 'on' : i < n + p ? 'pend' : ''}"></i>`).join('')}</span>`; }).join('')}</div>
+    <div class="dim" style="margin-top:8px">Red: hit this turn, destroyed at End Phase.</div>
     <table class="weap" style="margin-top:10px"><thead><tr><th>Roll</th><th>Critical Hit Chance</th></tr></thead>
       <tbody><tr><td>2–7</td><td>0</td></tr><tr><td>8–9</td><td>1</td></tr><tr><td>10–11</td><td>2</td></tr><tr><td>12</td><td>3 / Limb Blown Off</td></tr></tbody></table></div>`;
 }
 
 function bind(root) {
   const u = cur;
-  root.querySelectorAll('[data-heat]').forEach(b => b.onclick = () => change(() => u.heat = Math.max(0, u.heat + +b.dataset.heat)));
-  root.querySelectorAll('[data-cool]').forEach(b => b.onclick = () => change(() => u.heat = Math.max(0, u.heat - +b.dataset.cool)));
+  root.querySelectorAll('[data-heat]').forEach(b => b.onclick = () => change(() => u.heatTurn = Math.max(-u.heat, (u.heatTurn || 0) + +b.dataset.heat)));  // below 0 only to correct the level
   root.querySelectorAll('[data-field]').forEach(i => i.onchange = () => { u[i.dataset.field] = i.type === 'number' ? +i.value : i.value.trim(); save(); const bv = $('#bv'); if (bv) bv.textContent = bvText(u); });
   root.querySelectorAll('[data-pilot]').forEach(b => b.onclick = () => change(() => u.pilot = u.pilot == b.dataset.pilot ? b.dataset.pilot - 1 : +b.dataset.pilot));
   root.querySelectorAll('[data-slot]').forEach(el => el.onclick = e => {
     if (e.target.tagName === 'BUTTON') return;
     const [l, i] = el.dataset.slot.split(':');
-    change(() => { (u.hits[l] ??= [])[i] = !u.hits[l][i]; });
+    change(() => { (u.hits[l] ??= [])[i] = u.hits[l][i] ? 0 : 1; });  // tap again clears a hit this turn; applied hits only via Undo
   });
   root.querySelectorAll('[data-ammo]').forEach(b => b.onclick = () => {
     const [k, d] = b.dataset.ammo.split(':');
