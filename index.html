@@ -44,7 +44,8 @@
   .hurt { fill:var(--bad); }
   nav.tabs { position:fixed; left:0; right:0; bottom:0; z-index:5; display:flex; gap:8px; padding:8px 10px calc(8px + env(safe-area-inset-bottom)); background:var(--bg); border-top:1px solid var(--line); }
   nav.tabs button { flex:1; white-space:nowrap; padding-left:2px; padding-right:2px; font-size:15px; }
-  nav.tabs button.on { background:var(--acc); color:#000; border-color:var(--acc); font-weight:600; }
+  .seg { display:flex; gap:8px; margin-top:8px; } .seg button { flex:1; }
+  nav.tabs button.on, .seg button.on { background:var(--acc); color:#000; border-color:var(--acc); font-weight:600; }
   main { padding-bottom:80px !important; }
   summary { min-height:32px; display:flex; align-items:center; gap:6px; cursor:pointer; }
   .diagram { -webkit-user-select:none; user-select:none; -webkit-touch-callout:none; }
@@ -70,6 +71,7 @@
   .slot.pend { color:var(--bad); border-color:var(--bad); }  /* hit this turn, destroyed at End Phase */
   tr.dead td { text-decoration:line-through; color:var(--bad); }
   tr.pend td { color:var(--bad); }
+  tr[data-fire] { cursor:pointer; } tr.fire td { background:color-mix(in srgb, var(--acc) 22%, transparent); }  /* fired this turn */
   .slot.empty { color:var(--dim); }
   .slot.inert { color:var(--dim); }  /* structure/armor/CASE: cannot take a crit */
   .slot.crit { font-weight:600; }
@@ -291,12 +293,14 @@ const weaponStats = (m, name) => {
   return WEAPONS[a + name] || WEAPONS[b + name];
 };
 
+const weaponName = w => w.slice(0, w.lastIndexOf(',')).trim().replace(/^\d+\s+/, '').replace(/\s*\((R|OMNIPOD)\)/g, '');
+
 function weaponRows(u) {
   const m = u.m, groups = new Map();
   for (const w of m.weapons) groups.set(w, (groups.get(w) || 0) + 1);
   return [...groups].map(([w, n]) => {
     const i = w.lastIndexOf(','), loc = w.slice(i + 1).trim(), raw = w.slice(0, i).trim();
-    const name = raw.replace(/^\d+\s+/, '').replace(/\s*\((R|OMNIPOD)\)/g, '');
+    const name = weaponName(w);
     const s = weaponStats(m, name) || ['—', '—', '—', '—', '—', '—'], code = LOC_CODE[loc];
     // ponytail: rear-mounted if any slot in that location is "<name> (R)"; wrong only for front+rear pairs of one weapon
     const rear = (m.slots[code] || []).includes(name + ' (R)') ? ' (R)' : '';
@@ -307,7 +311,8 @@ function weaponRows(u) {
     let dead = sts.filter(x => x === 2).length, pend = sts.filter(x => x === 1).length;
     if (!dead && !pend) [dead, pend] = [st(code) === 2 ? n : 0, st(code) === 1 ? n : 0];
     const note = (dead === n || pend === n) ? '' : [dead && `${dead} destroyed`, pend && `${pend} hit`].filter(Boolean).join(', ');
-    return `<tr class="${dead === n ? 'dead' : dead + pend === n ? 'pend' : ''}"><td>${n}</td><td>${esc(raw)}${rear}${note ? ` <span class="heat-hot">· ${note}</span>` : ''}</td><td>${code || esc(loc)}</td>${s.map(v => `<td>${esc(v)}</td>`).join('')}</tr>`;
+    const fired = u.fire?.[w] || 0;  // tap the row to cycle how many of the group fire this turn
+    return `<tr class="${dead === n ? 'dead' : dead + pend === n ? 'pend' : ''} ${fired ? 'fire' : ''}" ${dead < n ? `data-fire="${esc(w)}" data-max="${n - dead}"` : ''}><td>${fired && n > 1 ? fired + '/' : ''}${n}</td><td>${esc(raw)}${rear}${note ? ` <span class="heat-hot">· ${note}</span>` : ''}</td><td>${code || esc(loc)}</td>${s.map(v => `<td>${esc(v)}</td>`).join('')}</tr>`;
   }).join('');
 }
 
@@ -372,11 +377,29 @@ function moveMP(u) {
   return [walk, Math.ceil(walk * 1.5), jump];
 }
 
+// Movement heat (rules p. 102): walk +1, run +2, jump +1 per hex (min 3). Improved jump jets: +1 per 2 hexes.
+// XXL engine: still 2, walk 4, run 6, jump doubled (min 6; with improved jets the two cancel out).
+// Super-cooled myomer: no heat for ground movement.
+function moveHeat(u, mode) {
+  const m = u.m, has = rx => Object.values(m.slots).some(sl => sl.some(s => rx.test(slotName(s))));
+  const xxl = /XXL/.test(m.engine), ijj = has(/Improved Jump Jet/);
+  if (mode === 'j') return Math.max(xxl && !ijj ? 6 : 3, Math.ceil((u.jumpHex ?? moveMP(u)[2]) * (xxl ? 2 : 1) / (ijj ? 2 : 1)));
+  return has(/Super-Cooled/) ? 0 : (xxl ? { '': 2, w: 4, r: 6 } : { '': 0, w: 1, r: 2 })[mode];
+}
+
+// This turn's heat: movement, each fired weapon its heat, plus the manual Other adjustment (standing up, fires, corrections).
+// ponytail: one shot's heat per weapon; Ultra/Rotary AC double/rapid fire goes in Other
+function turnHeat(u) {
+  const move = moveHeat(u, u.move || '');
+  const weap = Object.entries(u.fire || {}).reduce((a, [w, k]) => a + k * (parseFloat((weaponStats(u.m, weaponName(w)) || [])[0]) || 0), 0);
+  return { move, weap, total: move + weap + (u.heatTurn || 0) };
+}
+
 // End Phase: hits from this turn take effect, then this turn's heat and engine heat are added and heat dissipated
 // (heat effects start next turn, rules p. 103).
 // Returns summary lines for the pop-up.
 function endPhase(u) {
-  const mp0 = moveMP(u), heat0 = u.heat, lines = [];
+  const mp0 = moveMP(u), heat0 = u.heat, turn = turnHeat(u).total, lines = [];
   for (const [l, sl] of Object.entries(u.hits)) sl.forEach((v, i) => {
     if (v === 1) { sl[i] = 2; lines.push(`${slotName(u.m.slots[l][i])} (${l}) destroyed`); }
   });
@@ -385,9 +408,8 @@ function endPhase(u) {
   for (const l in u.is) if (u.is[l] === 0) u.gone[l] = 1;
   u.done = { armor: { ...u.armor }, is: { ...u.is } };
   const h = heatInfo(u);
-  const turn = u.heatTurn || 0;
   u.heat = Math.max(0, u.heat + turn + h.engine - h.cap);
-  u.heatTurn = 0;
+  u.heatTurn = 0; u.move = null; u.jumpHex = undefined; u.fire = {};
   const mp1 = moveMP(u);
   if (mp0.join() !== mp1.join()) lines.push(`Movement ${mp0.join(' / ')} → ${mp1.join(' / ')}`);
   lines.push(`Heat ${heat0}${turn ? ` ${turn > 0 ? '+' : '−'} ${Math.abs(turn)} this turn` : ''}${h.engine ? ` + ${h.engine} engine` : ''} − ${h.cap} dissipated → ${u.heat}`);
@@ -638,7 +660,7 @@ function mechData(u) {
     ammo.set(s.n, [a[0] + u.ammo[l + i], a[1] + (s.ammo ?? 0)]);
   });
   const kv = (k, v) => `<dt>${k}</dt><dd>${esc(v === '' || v == null ? '—' : v)}</dd>`;
-  const h = heatInfo(u), [w, r, j] = moveMP(u), seen = new Set();
+  const h = heatInfo(u), [w, r, j] = moveMP(u), t = turnHeat(u), seen = new Set();
   const mpText = `${w} / ${r} / ${j}` + (w !== m.walk || j !== m.jump ? ` (base ${m.walk} / ${m.run} / ${m.jump})` : '');
   return `<div class="card"><h2>Warrior Data</h2>
     <label class="field">Name <input data-field="pilotName" value="${esc(u.pilotName || '')}" placeholder="MechWarrior" autocomplete="off"></label>
@@ -655,20 +677,26 @@ function mechData(u) {
       ['Tech Base', m.tech], ['Rules Level', m.rules], ['Role', m.role], ['Engine Type', m.engine.replace(/ Engine$/, '')]]
       .map(([k, v]) => `<tr><th>${k}</th><td>${esc(v === '' || v == null ? '—' : v)}</td></tr>`).join('')}
       <tr><th>Battle Value</th><td id="bv">${bvText(u)}</td></tr></table>
+    <div class="seg">${[['', 'Still'], ['w', 'Walk'], ['r', 'Run'], ['j', 'Jump']].filter(([k]) => k !== 'j' || j)
+      .map(([k, t]) => { const n = moveHeat(u, k); return `<button data-move="${k}" class="${(u.move || '') === k ? 'on' : ''}">${t}${n ? ' +' + n : ''}</button>`; }).join('')}</div>
+    ${u.move === 'j' ? `<label class="field" style="margin-top:8px">Hexes jumped
+      <input data-jumphex type="number" inputmode="numeric" min="0" max="${j}" value="${u.jumpHex ?? j}"></label>` : ''}
   </div>
   <div class="card"><h2>Weapons &amp; Equipment Inventory</h2>
     <table class="weap" style="margin-top:6px"><thead><tr><th>Qty</th><th>Type</th><th>Loc</th><th>Ht</th><th>Dmg</th><th>Min</th><th>S</th><th>M</th><th>L</th></tr></thead>
       <tbody>${weaponRows(u) || '<tr><td colspan="9" class="dim">None</td></tr>'}</tbody></table>
     ${ammo.size ? `<div style="margin-top:10px"><b>Ammo</b>${[...ammo].map(([n, [now, full]]) =>
       `<div class="row dim"><span class="grow">${esc(n)}</span><span class="${now < full ? 'heat-hot' : ''}">${now}/${full}</span></div>`).join('')}</div>` : ''}
-    <div class="dim" style="margin-top:8px">Ht — heat, Dmg — damage, Min/S/M/L — range in hexes. Spend ammo on the Crits tab.</div>
+    <div class="dim" style="margin-top:8px">Tap a weapon to fire it this turn (tap again for more of a group). Ht — heat, Dmg — damage, Min/S/M/L — range in hexes. Spend ammo on the Crits tab.</div>
   </div>
   <div class="card"><h2>Heat</h2>
     <dl>${kv('Heat Sinks', m.hs + (h.lost ? ` (${h.lost} destroyed)` : ''))}${kv('Dissipation', h.cap + ' per turn')}${h.engine ? kv('Engine Hits', '+' + h.engine + ' per turn') : ''}</dl>
     <div class="row"><span class="grow"><b>Heat Level</b></span><span class="big ${u.heat >= 5 ? 'heat-hot' : ''}" style="margin-right:52px">${u.heat}</span></div>
-    <div class="row"><span class="grow"><b>This Turn</b> <span class="dim">→ ${Math.max(0, u.heat + (u.heatTurn || 0) + h.engine - h.cap)} after Commit</span></span>
-      <button data-heat="-1">−</button><span class="big ${u.heatTurn > 0 ? 'heat-hot' : ''}">${u.heatTurn > 0 ? '+' : ''}${u.heatTurn || 0}</span><button data-heat="1">+</button></div>
-    <div class="dim" style="margin-top:8px">Add heat from movement and weapons to This Turn. Commit adds it and engine heat to the Heat Level, then dissipates; effects below follow the Heat Level.</div>
+    <div class="row"><span class="grow"><b>This Turn</b> <span class="dim">${t.move} move + ${t.weap} weapons${u.heatTurn ? ` ${u.heatTurn > 0 ? '+' : '−'} ${Math.abs(u.heatTurn)} other` : ''} → ${Math.max(0, u.heat + t.total + h.engine - h.cap)} after Commit</span></span>
+      <span class="big ${t.total > 0 ? 'heat-hot' : ''}" style="margin-right:52px">${t.total > 0 ? '+' : ''}${t.total}</span></div>
+    <div class="row"><span class="grow">Other <span class="dim">standing up, fire, fixes</span></span>
+      <button data-heat="-1">−</button><span class="big">${u.heatTurn > 0 ? '+' : ''}${u.heatTurn || 0}</span><button data-heat="1">+</button></div>
+    <div class="dim" style="margin-top:8px">Movement and fired weapons are picked above. Commit adds This Turn and engine heat to the Heat Level, then dissipates; effects below follow the Heat Level.</div>
     <div class="scale">${HEAT.map(([t, e]) => {  // HEAT runs high to low, so the first reached row per group is the one in effect
       const c = /MP/.test(e) ? 'mv' : /to-hit/.test(e) ? 'fire' : /ammo/.test(e) ? 'ammo' : 'shut';
       const on = u.heat >= t && !seen.has(c) && seen.add(c);
@@ -717,6 +745,12 @@ function critTable(u) {
 function bind(root) {
   const u = cur;
   root.querySelectorAll('[data-heat]').forEach(b => b.onclick = () => change(() => u.heatTurn = Math.max(-u.heat, (u.heatTurn || 0) + +b.dataset.heat)));  // below 0 only to correct the level
+  root.querySelectorAll('[data-move]').forEach(b => b.onclick = () => change(() => { u.move = b.dataset.move || null; u.jumpHex = undefined; }));
+  root.querySelectorAll('[data-jumphex]').forEach(i => i.onchange = () => change(() => u.jumpHex = Math.max(0, +i.value || 0)));
+  root.querySelectorAll('[data-fire]').forEach(el => el.onclick = () => change(() => {
+    const f = u.fire ??= {}, w = el.dataset.fire;
+    f[w] = ((f[w] || 0) + 1) % (+el.dataset.max + 1);
+  }));
   root.querySelectorAll('[data-field]').forEach(i => i.onchange = () => { u[i.dataset.field] = i.type === 'number' ? +i.value : i.value.trim(); save(); const bv = $('#bv'); if (bv) bv.textContent = bvText(u); });
   root.querySelectorAll('[data-pilot]').forEach(b => b.onclick = () => change(() => u.pilot = u.pilot == b.dataset.pilot ? b.dataset.pilot - 1 : +b.dataset.pilot));
   root.querySelectorAll('[data-slot]').forEach(el => el.onclick = e => {

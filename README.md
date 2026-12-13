@@ -9,9 +9,9 @@ A phone-first record sheet for tracking 'Mech damage during a game of Classic Ba
 - **4,254 'Mechs** from MegaMek data. Search by name and add as many as you need to your roster; each keeps its own state.
 - **Mech Data tab**, laid out like the record sheet's data block:
   - **Warrior Data:** name, gunnery, piloting, and hits taken with consciousness numbers.
-  - **'Mech Data:** movement points, tonnage, tech base, rules level, role, engine and Battle Value (BV2), adjusted for the pilot's gunnery and piloting.
-  - **Weapons & Equipment Inventory:** quantity, location, heat, damage, minimum/short/medium/long range, rear-mounted marks, and ammo left per type.
-  - **Heat:** heat sinks, dissipation per turn, the current heat level, heat built up this turn (added at Commit, since heat effects start next turn), and the heat scale colored by effect group like the rulebook (movement, to-hit, shutdown, ammo), with the one effect in force per group highlighted.
+  - **'Mech Data:** movement points, tonnage, tech base, rules level, role, engine and Battle Value (BV2), adjusted for the pilot's gunnery and piloting. Pick this turn's movement (Still, Walk, Run or Jump, plus hexes jumped); each button shows its heat from the Heat Point Table (p. 102), including improved jump jets, XXL engines and super-cooled myomer.
+  - **Weapons & Equipment Inventory:** quantity, location, heat, damage, minimum/short/medium/long range, rear-mounted marks, and ammo left per type. Tap a weapon to fire it this turn; for a group (e.g. 2× Medium Laser) each tap fires one more, and the row is highlighted.
+  - **Heat:** heat sinks, dissipation per turn, the current heat level, heat built up this turn from the picked movement and fired weapons plus an Other adjustment for anything else (standing up, fire, Ultra/Rotary AC extra shots), added at Commit since heat effects start next turn; Commit then clears the picks, and the heat scale colored by effect group like the rulebook (movement, to-hit, shutdown, ammo), with the one effect in force per group highlighted.
 - **Armor and Internal tabs:** an original record-sheet style silhouette with one circle per point. Points lost this turn get a red outline and fill in red at Commit; a location destroyed this turn gets a red outline and turns red at Commit. Rear armor is drawn separately.
 - **Damage input on the diagram:**
   - **Tap** a zone to remove 1 point.
