@@ -445,8 +445,18 @@ function roster() {
       return;
     }
     cur = units[el.dataset.i]; tab = 'data'; sheet();
+    // units saved before weapon-crit/BV data existed keep an old copy of the mech: refresh it
+    if (!cur.m.wcrit || !cur.m.bv) refreshMech(cur);
   });
   $('#add').onclick = search;
+}
+
+async function refreshMech(u) {
+  mechs ??= await (await fetch('mechs.json')).json();
+  const m = mechs.find(x => x.name === u.m.name);
+  if (!m) return;
+  u.m = m; save();
+  if (cur === u) sheet();
 }
 
 async function search() {

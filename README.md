@@ -78,7 +78,7 @@ The converter only keeps biped and quad 'Mechs from 10 to 100 tons. LAMs, QuadVe
 
 ## Limitations
 
-- **Battle Value is the base BV2 adjusted for pilot skill:** it doesn't change with damage, and 'Mechs added before BV support show "—" (add them again to see it).
+- **Battle Value is the base BV2 adjusted for pilot skill:** it doesn't change with damage. 'Mechs saved by an older version get the current data (BV, weapon crit slots) when opened.
 - **Weapon stats are typed in by hand:** they cover about 97% of weapon entries. Rare weapons show "—".
 - **Mixed-tech 'Mechs:** weapon stats follow the chassis tech base, so a Clan weapon on an Inner Sphere chassis can show Inner Sphere stats.
 - **Ammo shots per ton** are guessed from the ammo name. Unusual ammo starts at 0 and can be set in the app.
