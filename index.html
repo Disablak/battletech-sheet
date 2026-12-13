@@ -365,7 +365,8 @@ function compOf(u, l, i) {
 function heatInfo(u) {
   const m = u.m, dbl = /double|laser/i.test(m.hs);
   const lost = lostItems(u, /Heat ?Sink/, n => /Double|Laser/.test(n) ? (/^Clan/.test(m.tech) ? 2 : 3) : 1);
-  const engine = Object.entries(m.slots).reduce((a, [l, sl]) => a + sl.filter((s, i) => /Engine/.test(slotName(s)) && slotState(u, l, i) === 2).length, 0);
+  // engine hits taken this turn count too: Commit applies hits before adding heat
+  const engine = Object.entries(m.slots).reduce((a, [l, sl]) => a + sl.filter((s, i) => /Engine/.test(slotName(s)) && slotState(u, l, i) > 0).length, 0);
   return { cap: Math.max(0, (parseInt(m.hs) || 0) - lost) * (dbl ? 2 : 1), lost, engine: 5 * Math.min(engine, 3) };
 }
 
@@ -700,8 +701,8 @@ function mechData(u) {
   <div class="card"><h2>Heat</h2>
     <dl>${kv('Heat Sinks', m.hs + (h.lost ? ` (${h.lost} destroyed)` : ''))}${kv('Dissipation', h.cap + ' per turn')}${h.engine ? kv('Engine Hits', '+' + h.engine + ' per turn') : ''}</dl>
     <div class="row"><span class="grow"><b>Heat Level</b></span><span class="big ${u.heat >= 5 ? 'heat-hot' : ''}" style="margin-right:52px">${u.heat}</span></div>
-    <div class="row"><span class="grow"><b>This Turn</b> <span class="dim">${t.move} move + ${t.weap} weapons${u.heatTurn ? ` ${u.heatTurn > 0 ? '+' : '−'} ${Math.abs(u.heatTurn)} other` : ''} → ${Math.max(0, u.heat + t.total + h.engine - h.cap)} after Commit</span></span>
-      <span class="big ${t.total > 0 ? 'heat-hot' : ''}" style="margin-right:52px">${t.total > 0 ? '+' : ''}${t.total}</span></div>
+    <div class="row"><span class="grow"><b>This Turn</b> <span class="dim">${t.move} move + ${t.weap} weapons${h.engine ? ` + ${h.engine} engine` : ''}${u.heatTurn ? ` ${u.heatTurn > 0 ? '+' : '−'} ${Math.abs(u.heatTurn)} other` : ''} → ${Math.max(0, u.heat + t.total + h.engine - h.cap)} after Commit</span></span>
+      <span class="big ${t.total + h.engine > 0 ? 'heat-hot' : ''}" style="margin-right:52px">${t.total + h.engine > 0 ? '+' : ''}${t.total + h.engine}</span></div>
     <div class="row"><span class="grow">Other <span class="dim">standing up, fire, fixes</span></span>
       <button data-heat="-1">−</button><span class="big">${u.heatTurn > 0 ? '+' : ''}${u.heatTurn || 0}</span><button data-heat="1">+</button></div>
     <div class="dim" style="margin-top:8px">Movement and fired weapons are picked above. Commit adds This Turn and engine heat to the Heat Level, then dissipates; effects below follow the Heat Level.</div>
