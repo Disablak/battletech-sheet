@@ -1,5 +1,5 @@
 <!DOCTYPE html>
-<html lang="uk">
+<html lang="en">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
@@ -49,7 +49,10 @@
   .grid { display:grid; grid-template-columns:repeat(5,1fr); gap:8px; margin:10px 0; }
   .seg { display:flex; gap:6px; margin-top:8px; }
   .seg button.on { background:var(--acc); color:#000; border-color:var(--acc); }
-  ul.weap { margin:6px 0 0; padding-left:18px; font-size:14px; color:var(--dim); }
+  table.weap { width:100%; border-collapse:collapse; font-size:13px; }
+  .weap th { color:var(--dim); font-weight:400; text-align:center; padding:0 2px 4px; }
+  .weap td { text-align:center; padding:5px 2px; border-top:1px solid var(--line); white-space:nowrap; }
+  .weap th:first-child, .weap td:first-child { text-align:left; white-space:normal; }
 </style>
 </head>
 <body>
@@ -58,16 +61,184 @@
 <dialog id="dmg"></dialog>
 
 <script>
-const LOC_NAMES = { HD:'Голова', CT:'Центр. торс', LT:'Лів. торс', RT:'Прав. торс', LA:'Ліва рука', RA:'Права рука',
-  LL:'Ліва нога', RL:'Права нога', FLL:'Перед. ліва нога', FRL:'Перед. права нога', RLL:'Задня ліва нога', RRL:'Задня права нога' };
+const LOC_NAMES = { HD:'Head', CT:'Center Torso', LT:'Left Torso', RT:'Right Torso', LA:'Left Arm', RA:'Right Arm',
+  LL:'Left Leg', RL:'Right Leg', FLL:'Front Left Leg', FRL:'Front Right Leg', RLL:'Rear Left Leg', RRL:'Rear Right Leg' };
 const ORDER = ['HD','LA','LT','CT','RT','RA','LL','RL','FLL','FRL','RLL','RRL'];
 const TRANSFER = { LA:'LT', LL:'LT', FLL:'LT', RLL:'LT', RA:'RT', RL:'RT', FRL:'RT', RRL:'RT', LT:'CT', RT:'CT' };
 const REAR = { CT:'RTC', LT:'RTL', RT:'RTR' };
 // Total Warfare heat scale, [threshold, effect]
-const HEAT = [[30,'автовимкнення'],[28,'вибух боєкомплекту 8+'],[26,'вимкнення 10+'],[25,'−5 MP'],[24,'+4 до влучання'],
-  [23,'вибух БК 6+'],[22,'вимкнення 8+'],[20,'−4 MP'],[19,'вибух БК 4+'],[18,'вимкнення 6+'],[17,'+3 до влучання'],
-  [15,'−3 MP'],[14,'вимкнення 4+'],[13,'+2 до влучання'],[10,'−2 MP'],[8,'+1 до влучання'],[5,'−1 MP']];
-const CONSCIOUS = ['', '3+', '5+', '7+', '10+', '11+', 'загинув'];
+const HEAT = [[30,'auto shutdown'],[28,'ammo explosion 8+'],[26,'shutdown 10+'],[25,'−5 MP'],[24,'+4 to-hit'],
+  [23,'ammo explosion 6+'],[22,'shutdown 8+'],[20,'−4 MP'],[19,'ammo explosion 4+'],[18,'shutdown 6+'],[17,'+3 to-hit'],
+  [15,'−3 MP'],[14,'shutdown 4+'],[13,'+2 to-hit'],[10,'−2 MP'],[8,'+1 to-hit'],[5,'−1 MP']];
+const CONSCIOUS = ['', '3+', '5+', '7+', '10+', '11+', 'dead'];
+const LOC_CODE = { 'Head':'HD', 'Center Torso':'CT', 'Left Torso':'LT', 'Right Torso':'RT', 'Left Arm':'LA', 'Right Arm':'RA',
+  'Left Leg':'LL', 'Right Leg':'RL', 'Front Left Leg':'FLL', 'Front Right Leg':'FRL', 'Rear Left Leg':'RLL', 'Rear Right Leg':'RRL' };
+
+// Weapon stats: tech|name|heat|damage|min|short|medium|long. ponytail: hand-typed common weapons (~97% of
+// weapon entries); rare ones show "—". Add a line here to cover more.
+const WEAPONS = {};
+`IS|Small Laser|1|3|-|1|2|3
+IS|Medium Laser|3|5|-|3|6|9
+IS|Large Laser|8|8|-|5|10|15
+IS|ER Small Laser|2|3|-|2|4|5
+IS|ER Medium Laser|5|5|-|4|8|12
+IS|ER Large Laser|12|8|-|7|14|19
+IS|Small Pulse Laser|2|3|-|1|2|3
+IS|Medium Pulse Laser|4|6|-|2|4|6
+IS|Large Pulse Laser|10|9|-|3|7|10
+IS|Small X-Pulse Laser|3|3|-|2|4|5
+IS|Medium X-Pulse Laser|6|6|-|3|6|9
+IS|Large X-Pulse Laser|14|9|-|5|10|15
+IS|Small VSP Laser|3|5/4/3|-|2|4|6
+IS|Medium VSP Laser|7|9/7/5|-|2|5|9
+IS|Large VSP Laser|10|11/9/7|-|4|8|15
+IS|Medium Re-engineered Laser|6|6|-|3|6|9
+IS|Large Re-engineered Laser|10|9|-|5|10|15
+IS|Binary Laser (Blazer) Cannon|16|12|-|5|10|15
+IS|PPC|10|10|3|6|12|18
+IS|ER PPC|15|10|-|7|14|23
+IS|Light PPC|5|5|3|6|12|18
+IS|Heavy PPC|15|15|3|6|12|18
+IS|Snub-Nose PPC|10|10/8/5|-|9|13|15
+IS|Plasma Rifle|10|10|-|5|10|15
+IS|Flamer|3|2|-|1|2|3
+IS|ER Flamer|4|2|-|3|5|7
+IS|Machine Gun|0|2|-|1|2|3
+IS|Light Machine Gun|0|1|-|2|4|6
+IS|Heavy Machine Gun|0|3|-|1|2|-
+IS|AC/2|1|2|4|8|16|24
+IS|AC/5|1|5|3|6|12|18
+IS|AC/10|3|10|-|5|10|15
+IS|AC/20|7|20|-|3|6|9
+IS|LB 2-X AC|1|2|4|9|18|27
+IS|LB 5-X AC|1|5|3|7|14|21
+IS|LB 10-X AC|2|10|-|6|12|18
+IS|LB 20-X AC|6|20|-|4|8|12
+IS|Ultra AC/2|1|2|3|7|14|22
+IS|Ultra AC/5|1|5|2|6|13|20
+IS|Ultra AC/10|4|10|-|6|12|18
+IS|Ultra AC/20|8|20|-|3|7|10
+IS|Rotary AC/2|1|2|-|6|12|18
+IS|Rotary AC/5|1|5|-|5|10|15
+IS|Light AC/2|1|2|-|6|12|18
+IS|Light AC/5|1|5|-|5|10|15
+IS|Gauss Rifle|1|15|2|7|15|22
+IS|Light Gauss Rifle|1|8|3|8|17|25
+IS|Heavy Gauss Rifle|2|25/20/10|4|6|13|20
+IS|Improved Heavy Gauss Rifle|2|22|3|6|12|19
+IS|Magshot|1|2|-|3|6|9
+IS|LRM 5|2|1×5|6|7|14|21
+IS|LRM 10|4|1×10|6|7|14|21
+IS|LRM 15|5|1×15|6|7|14|21
+IS|LRM 20|6|1×20|6|7|14|21
+IS|Extended LRM 10|6|1×10|10|12|22|38
+IS|Extended LRM 15|8|1×15|10|12|22|38
+IS|SRM 2|2|2×2|-|3|6|9
+IS|SRM 4|3|2×4|-|3|6|9
+IS|SRM 6|4|2×6|-|3|6|9
+IS|Streak SRM 2|2|2×2|-|3|6|9
+IS|Streak SRM 4|3|2×4|-|3|6|9
+IS|Streak SRM 6|4|2×6|-|3|6|9
+IS|MML 3|2|1×3 / 2×3|6 / -|7 / 3|14 / 6|21 / 9
+IS|MML 5|3|1×5 / 2×5|6 / -|7 / 3|14 / 6|21 / 9
+IS|MML 7|4|1×7 / 2×7|6 / -|7 / 3|14 / 6|21 / 9
+IS|MML 9|5|1×9 / 2×9|6 / -|7 / 3|14 / 6|21 / 9
+IS|MRM 10|4|1×10|-|3|8|15
+IS|MRM 20|6|1×20|-|3|8|15
+IS|MRM 30|10|1×30|-|3|8|15
+IS|MRM 40|12|1×40|-|3|8|15
+IS|Rocket Launcher 10|3|1×10|-|3|7|12
+IS|Rocket Launcher 15|4|1×15|-|4|9|15
+IS|Rocket Launcher 20|5|1×20|-|3|7|12
+IS|Thunderbolt 5|3|5|5|6|12|18
+IS|Thunderbolt 10|5|10|5|6|12|18
+IS|Thunderbolt 15|7|15|5|6|12|18
+IS|Thunderbolt 20|8|20|5|6|12|18
+IS|TSEMP Cannon|10|0|-|5|10|15
+IS|TAG|0|0|-|5|9|15
+IS|Narc|0|0|-|3|6|9
+IS|iNarc|0|0|-|4|9|15
+IS|Anti-Missile System|1|-|-|-|-|-
+IS|Laser AMS|5|-|-|-|-|-
+CL|ER Micro Laser|1|2|-|1|2|4
+CL|ER Small Laser|2|5|-|2|4|6
+CL|ER Medium Laser|5|7|-|5|10|15
+CL|ER Large Laser|12|10|-|8|15|25
+CL|Micro Pulse Laser|1|3|-|1|2|3
+CL|Small Pulse Laser|2|3|-|2|4|6
+CL|Medium Pulse Laser|4|7|-|4|8|12
+CL|Large Pulse Laser|10|10|-|6|14|20
+CL|ER Small Pulse Laser|3|5|-|2|4|6
+CL|ER Medium Pulse Laser|6|7|-|5|9|14
+CL|ER Large Pulse Laser|13|10|-|7|15|23
+CL|Heavy Small Laser|3|6|-|1|2|3
+CL|Heavy Medium Laser|7|10|-|3|6|9
+CL|Heavy Large Laser|18|16|-|5|10|15
+CL|Improved Heavy Small Laser|3|6|-|1|2|3
+CL|Improved Heavy Medium Laser|7|10|-|3|6|9
+CL|Improved Heavy Large Laser|18|16|-|5|10|15
+CL|ER PPC|15|15|-|7|14|23
+CL|Plasma Cannon|7|2d6 heat|-|6|12|18
+CL|Flamer|3|2|-|1|2|3
+CL|ER Flamer|4|2|-|3|5|7
+CL|Machine Gun|0|2|-|1|2|3
+CL|Light Machine Gun|0|1|-|2|4|6
+CL|Heavy Machine Gun|0|3|-|1|2|-
+CL|LB 2-X AC|1|2|4|10|20|30
+CL|LB 5-X AC|1|5|3|8|15|24
+CL|LB 10-X AC|2|10|-|6|12|18
+CL|LB 20-X AC|6|20|-|4|8|12
+CL|Ultra AC/2|1|2|2|9|18|27
+CL|Ultra AC/5|1|7|-|7|14|21
+CL|Ultra AC/10|3|10|-|6|12|18
+CL|Ultra AC/20|7|20|-|4|8|12
+CL|Rotary AC/2|1|2|-|8|17|25
+CL|Rotary AC/5|1|5|-|7|14|21
+CL|Gauss Rifle|1|15|2|7|15|22
+CL|AP Gauss Rifle|1|3|-|3|6|9
+CL|HAG/20|4|20|2|8|16|24
+CL|HAG/30|6|30|2|8|16|24
+CL|HAG/40|8|40|2|8|16|24
+CL|LRM 5|2|1×5|-|7|14|21
+CL|LRM 10|4|1×10|-|7|14|21
+CL|LRM 15|5|1×15|-|7|14|21
+CL|LRM 20|6|1×20|-|7|14|21
+CL|Streak LRM 5|2|1×5|-|7|14|21
+CL|Streak LRM 10|4|1×10|-|7|14|21
+CL|Streak LRM 15|5|1×15|-|7|14|21
+CL|Streak LRM 20|6|1×20|-|7|14|21
+CL|SRM 2|2|2×2|-|3|6|9
+CL|SRM 4|3|2×4|-|3|6|9
+CL|SRM 6|4|2×6|-|3|6|9
+CL|Streak SRM 2|2|2×2|-|4|8|12
+CL|Streak SRM 4|3|2×4|-|4|8|12
+CL|Streak SRM 6|4|2×6|-|4|8|12
+CL|ATM 3|2|2×3|4|5|10|15
+CL|ATM 6|4|2×6|4|5|10|15
+CL|ATM 9|6|2×9|4|5|10|15
+CL|ATM 12|8|2×12|4|5|10|15
+CL|TAG|0|0|-|5|9|15
+CL|Light TAG|0|0|-|3|6|9
+CL|Narc|0|0|-|4|8|12
+CL|Anti-Missile System|1|-|-|-|-|-
+CL|Laser AMS|5|-|-|-|-|-`.split('\n').forEach(l => { const [t, n, ...s] = l.split('|'); WEAPONS[t + n] = s; });
+
+// ponytail: mixed-tech mechs use their chassis tech base, so a Clan gun on an IS chassis shows IS stats
+const weaponStats = (m, name) => {
+  const [a, b] = /^(Clan|Mixed \(Clan)/.test(m.tech) ? ['CL', 'IS'] : ['IS', 'CL'];
+  return WEAPONS[a + name] || WEAPONS[b + name];
+};
+
+function weaponRows(m) {
+  const groups = new Map();
+  for (const w of m.weapons) groups.set(w, (groups.get(w) || 0) + 1);
+  return [...groups].map(([w, n]) => {
+    const i = w.lastIndexOf(','), loc = w.slice(i + 1).trim(), raw = w.slice(0, i).trim();
+    const name = raw.replace(/^\d+\s+/, '').replace(/\s*\((R|OMNIPOD)\)/g, '');
+    const s = weaponStats(m, name) || ['—', '—', '—', '—', '—', '—'];
+    return `<tr><td>${n > 1 ? n + '× ' : ''}${esc(raw)}</td><td>${LOC_CODE[loc] || esc(loc)}</td>${s.map(v => `<td>${esc(v)}</td>`).join('')}</tr>`;
+  }).join('');
+}
 
 const $ = s => document.querySelector(s);
 const app = $('#app');
@@ -116,14 +287,14 @@ function roster() {
   header('Mech Tracker', null);
   app.innerHTML = `<div class="list">${units.map((u, i) => `
     <div class="card" data-i="${i}">
-      <div class="grow"><b>${esc(u.m.name)}</b><div class="dim">${u.m.tons} т · тепло ${u.heat} · ${pct(u)}%</div>
+      <div class="grow"><b>${esc(u.m.name)}</b><div class="dim">${u.m.tons} t · heat ${u.heat} · ${pct(u)}%</div>
       <div class="bar"><i style="width:${pct(u)}%"></i></div></div>
       <button class="bad" data-del="${i}">✕</button>
     </div>`).join('')}</div>
-    <button class="acc" id="add" style="width:100%;margin-top:10px">+ Додати меха</button>`;
+    <button class="acc" id="add" style="width:100%;margin-top:10px">+ Add mech</button>`;
   app.querySelectorAll('[data-i]').forEach(el => el.onclick = e => {
     if (e.target.dataset.del) {
-      if (confirm('Видалити ' + units[e.target.dataset.del].m.name + '?')) { units.splice(e.target.dataset.del, 1); save(); roster(); }
+      if (confirm('Remove ' + units[e.target.dataset.del].m.name + '?')) { units.splice(e.target.dataset.del, 1); save(); roster(); }
       return;
     }
     cur = units[el.dataset.i]; open = new Set(); sheet();
@@ -132,16 +303,16 @@ function roster() {
 }
 
 async function search() {
-  header('Додати меха', roster);
-  app.innerHTML = `<input id="q" placeholder="Atlas AS7-D, Hunchback…" autocomplete="off"><div id="res" class="list"><p class="dim">Завантаження…</p></div>`;
+  header('Add mech', roster);
+  app.innerHTML = `<input id="q" placeholder="Atlas AS7-D, Hunchback…" autocomplete="off"><div id="res" class="list"><p class="dim">Loading…</p></div>`;
   mechs ??= await (await fetch('mechs.json')).json();
   const q = $('#q');
   const draw = () => {
     const words = q.value.toLowerCase().split(/\s+/).filter(Boolean);
     const hits = mechs.filter(m => words.every(w => m.name.toLowerCase().includes(w))).slice(0, 60);
     $('#res').innerHTML = hits.map(m => `<div class="card" data-n="${esc(m.name)}"><div class="grow"><b>${esc(m.name)}</b>
-      <div class="dim">${m.tons} т · ${esc(m.tech)} · ${m.walk}/${m.run}/${m.jump} · ${esc(m.year)}</div></div></div>`).join('')
-      || '<p class="dim">Нічого не знайдено</p>';
+      <div class="dim">${m.tons} t · ${esc(m.tech)} · ${m.walk}/${m.run}/${m.jump} · ${esc(m.year)}</div></div></div>`).join('')
+      || '<p class="dim">No matches</p>';
     $('#res').querySelectorAll('[data-n]').forEach(el => el.onclick = () => {
       cur = newUnit(mechs.find(m => m.name === el.dataset.n));
       units.push(cur); save(); open = new Set(); sheet();
@@ -158,14 +329,15 @@ function sheet() {
   const locs = ORDER.filter(l => l in m.is);
   app.innerHTML = `
     <div class="card">
-      <div class="dim"><span class="stat">${m.tons} т</span><span class="stat">MP ${m.walk}/${m.run}/${m.jump}</span><span class="stat">${esc(m.hs)}</span></div>
-      <div class="row" style="margin-top:8px"><span class="grow">Тепло</span>
+      <div class="dim"><span class="stat">${m.tons} t</span><span class="stat">MP ${m.walk}/${m.run}/${m.jump}</span><span class="stat">${esc(m.hs)}</span></div>
+      <div class="row" style="margin-top:8px"><span class="grow">Heat</span>
         <button data-heat="-1">−</button><span class="big ${u.heat >= 5 ? 'heat-hot' : ''}">${u.heat}</span><button data-heat="1">+</button></div>
       ${heatFx ? `<div class="dim heat-hot" style="margin-top:6px">${heatFx}</div>` : ''}
-      <div class="row" style="margin-top:10px"><span class="grow">Пілот <span class="dim">${u.pilot ? 'свідомість ' + CONSCIOUS[u.pilot] : ''}</span></span></div>
-      <div class="pips" style="margin-top:6px">${[1,2,3,4,5,6].map(i => `<div class="pip ${u.pilot >= i ? 'on' : ''}" data-pilot="${i}">${CONSCIOUS[i] === 'загинув' ? '☠' : CONSCIOUS[i]}</div>`).join('')}</div>
-      ${m.weapons.length ? `<ul class="weap">${m.weapons.map(w => `<li>${esc(w)}</li>`).join('')}</ul>` : ''}
+      <div class="row" style="margin-top:10px"><span class="grow">Pilot <span class="dim">${u.pilot ? 'consciousness ' + CONSCIOUS[u.pilot] : ''}</span></span></div>
+      <div class="pips" style="margin-top:6px">${[1,2,3,4,5,6].map(i => `<div class="pip ${u.pilot >= i ? 'on' : ''}" data-pilot="${i}">${CONSCIOUS[i] === 'dead' ? '☠' : CONSCIOUS[i]}</div>`).join('')}</div>
     </div>
+    ${m.weapons.length ? `<div class="card"><table class="weap"><thead><tr><th>Weapon</th><th>Loc</th><th>Ht</th><th>Dmg</th><th>Min</th><th>S</th><th>M</th><th>L</th></tr></thead>
+      <tbody>${weaponRows(m)}</tbody></table><div class="dim" style="margin-top:6px">Ht — heat, Dmg — damage, S/M/L — short/medium/long range</div></div>` : ''}
     ${locs.map(l => locCard(u, l)).join('')}`;
 
   app.querySelectorAll('[data-heat]').forEach(b => b.onclick = () => change(() => u.heat = Math.max(0, u.heat + +b.dataset.heat)));
@@ -183,7 +355,7 @@ function sheet() {
   });
   app.querySelectorAll('[data-ammo]').forEach(b => b.onclick = () => {
     const [k, d] = b.dataset.ammo.split(':');
-    if (d === 'set') { const v = prompt('Пострілів:', u.ammo[k]); if (v !== null && !isNaN(+v)) change(() => u.ammo[k] = Math.max(0, +v)); }
+    if (d === 'set') { const v = prompt('Shots:', u.ammo[k]); if (v !== null && !isNaN(+v)) change(() => u.ammo[k] = Math.max(0, +v)); }
     else change(() => u.ammo[k] = Math.max(0, u.ammo[k] + +d));
   });
 }
@@ -200,18 +372,18 @@ function locCard(u, l) {
   const slots = u.m.slots[l] || [];
   const nHits = hits.filter(Boolean).length;
   return `<div class="card loc ${dead ? 'dead' : ''}">
-    <div class="row"><h3 class="grow">${LOC_NAMES[l]} <span class="dim">${l}${dead ? ' · знищено' : ''}</span></h3>
-      <button class="acc" data-hitloc="${l}">Урон</button></div>
+    <div class="row"><h3 class="grow">${LOC_NAMES[l]} <span class="dim">${l}${dead ? ' · destroyed' : ''}</span></h3>
+      <button class="acc" data-hitloc="${l}">Damage</button></div>
     <div class="vals">
-      ${valRow(u, 'armor', l, 'Броня')}
-      ${rear ? valRow(u, 'armor', rear, 'Тил') : ''}
-      ${valRow(u, 'is', l, 'Структ.')}
+      ${valRow(u, 'armor', l, 'Armor')}
+      ${rear ? valRow(u, 'armor', rear, 'Rear') : ''}
+      ${valRow(u, 'is', l, 'Struct.')}
     </div>
-    <button data-crits="${l}" style="width:100%;margin-top:8px">${open.has(l) ? '▾' : '▸'} Крити ${nHits ? `<span style="color:var(--bad)">(${nHits})</span>` : ''}</button>
+    <button data-crits="${l}" style="width:100%;margin-top:8px">${open.has(l) ? '▾' : '▸'} Crits ${nHits ? `<span style="color:var(--bad)">(${nHits})</span>` : ''}</button>
     ${open.has(l) ? `<div class="slots">${slots.map((s, i) => {
       const name = s && s.n ? s.n : s, k = l + i;
       return `<div class="slot ${hits[i] ? 'hit' : ''} ${s ? '' : 'empty'}" data-slot="${l}:${i}">
-        <span class="dim">${i + 1}</span><span class="n">${esc(name || '— порожньо —')}</span>
+        <span class="dim">${i + 1}</span><span class="n">${esc(name || '— empty —')}</span>
         ${s && s.n ? `<button data-ammo="${k}:-1">−</button><button data-ammo="${k}:set">${u.ammo[k]}</button>` : ''}
       </div>`;
     }).join('')}</div>` : ''}
@@ -222,12 +394,12 @@ function damageDialog(loc) {
   const d = $('#dmg');
   let rear = false;
   const draw = () => {
-    d.innerHTML = `<div class="row"><b class="grow">Урон: ${LOC_NAMES[loc]}</b><button id="x">✕</button></div>
-      ${REAR[loc] ? `<div class="seg"><button class="${rear ? '' : 'on'}" data-r="0">Фронт</button><button class="${rear ? 'on' : ''}" data-r="1">Тил</button></div>` : ''}
+    d.innerHTML = `<div class="row"><b class="grow">Damage: ${LOC_NAMES[loc]}</b><button id="x">✕</button></div>
+      ${REAR[loc] ? `<div class="seg"><button class="${rear ? '' : 'on'}" data-r="0">Front</button><button class="${rear ? 'on' : ''}" data-r="1">Rear</button></div>` : ''}
       <div class="grid">${[1,2,3,4,5,6,7,8,9,10,12,15,20].map(n => `<button data-n="${n}">${n}</button>`).join('')}
         <input id="cn" type="number" inputmode="numeric" placeholder="#" style="grid-column:span 2"></div>
-      <button class="acc" id="ok" style="width:100%">Застосувати</button>
-      <p class="dim">Надлишок урону переноситься всередину (рука/нога → торс → центр).</p>`;
+      <button class="acc" id="ok" style="width:100%">Apply</button>
+      <p class="dim">Excess damage transfers inward (arm/leg → side torso → center torso).</p>`;
     d.querySelector('#x').onclick = () => d.close();
     d.querySelectorAll('[data-r]').forEach(b => b.onclick = () => { rear = b.dataset.r === '1'; draw(); });
     const hit = n => { if (n > 0) { d.close(); change(() => applyDamage(cur, loc, n, rear)); } };
