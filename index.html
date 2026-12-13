@@ -47,9 +47,11 @@
   .diagram { -webkit-user-select:none; user-select:none; -webkit-touch-callout:none; }
   #dial { position:fixed; inset:0; z-index:20; background:#000a; display:none; touch-action:none; }
   #dial.on { display:block; }
-  #dial svg { position:absolute; width:220px; height:220px; transform:translate(-50%,-50%); overflow:visible; }
+  #dial svg { position:absolute; width:150px; height:150px; transform:translate(-50%,-50%); overflow:visible; }
   #dial .ring { fill:var(--card); stroke:var(--line); stroke-width:14; }
   #dial .arc { fill:none; stroke:var(--bad); stroke-width:14; stroke-linecap:round; }
+  #dial .arc.heal { stroke:var(--ok); }
+  #dial .num.hurt { fill:var(--bad); } #dial .num.heal { fill:var(--ok); }
   #dial .knob { fill:var(--acc); }
   #dial text { text-anchor:middle; fill:var(--fg); }
   #dial .num { font-size:46px; font-weight:700; }
@@ -69,6 +71,13 @@
   .weap td { text-align:center; padding:5px 2px; border-top:1px solid var(--line); white-space:nowrap; }
   .weap th:nth-child(2), .weap td:nth-child(2) { text-align:left; white-space:normal; }
   .type { font-size:18px; margin-bottom:8px; }
+  .card h2 { font-size:15px; text-transform:uppercase; letter-spacing:.04em; margin:0 0 8px; color:var(--acc); }
+  .field { display:block; font-size:13px; color:var(--dim); margin-bottom:8px; }
+  .field input { margin-top:3px; padding:10px; }
+  .scale { margin-top:10px; display:grid; gap:2px; font-size:13px; }
+  .scale div { display:flex; gap:10px; padding:3px 8px; border-radius:6px; color:var(--dim); }
+  .scale b { width:22px; text-align:right; }
+  .scale div.on { background:#e5484d26; color:var(--fg); }
   .cols { display:grid; grid-template-columns:auto 1fr; gap:14px; }
   dl { display:grid; grid-template-columns:auto 1fr; gap:2px 8px; margin:0 0 8px; font-size:14px; }
   dt { font-weight:600; white-space:nowrap; } dd { margin:0; } dt.h { grid-column:span 2; }
@@ -278,11 +287,21 @@ function newUnit(m) {
 // one undo step per user action, per unit
 function change(fn) { undo.push(JSON.stringify(cur)); if (undo.length > 50) undo.shift(); fn(); save(); sheet(); }
 
-// internal: skip armor (structure-only hits from the Internal tab)
+// Armor tab hits only that zone's armor and stop at 0. Internal tab hits structure,
+// carrying the excess inward once a location is destroyed.
+// Negative n restores points to that zone only, up to its starting value.
 function applyDamage(u, loc, n, rear, internal) {
+  if (n < 0) {
+    const kind = internal ? 'is' : 'armor', k = internal || !(rear && REAR[loc]) ? loc : REAR[loc];
+    u[kind][k] = Math.min(u.m[kind][k], u[kind][k] - n);
+    return;
+  }
+  if (!internal) {
+    const k = rear && REAR[loc] ? REAR[loc] : loc;
+    u.armor[k] = Math.max(0, u.armor[k] - n);
+    return;
+  }
   while (n > 0 && loc) {
-    const ak = rear && REAR[loc] ? REAR[loc] : loc;
-    const a = internal ? 0 : Math.min(u.armor[ak], n); u.armor[ak] -= a; n -= a;
     const s = Math.min(u.is[loc], n); u.is[loc] -= s; n -= s;
     if (u.is[loc] === 0) {
       const arm = { LT:'LA', RT:'RA' }[loc];  // side torso destroyed takes the arm with it
@@ -309,7 +328,7 @@ function roster() {
   header('Mech Tracker', null);
   app.innerHTML = `<div class="list">${units.map((u, i) => `
     <div class="card" data-i="${i}">
-      <div class="grow"><b>${esc(u.m.name)}</b><div class="dim">${u.m.tons} t · heat ${u.heat} · ${pct(u)}%</div>
+      <div class="grow"><b>${esc(u.m.name)}</b><div class="dim">${u.pilotName ? esc(u.pilotName) + ' · ' : ''}${u.m.tons} t · heat ${u.heat} · ${pct(u)}%</div>
       <div class="bar"><i style="width:${pct(u)}%"></i></div></div>
       <button class="bad" data-del="${i}">✕</button>
     </div>`).join('')}</div>
@@ -364,6 +383,7 @@ for (const [k, v] of Object.entries(LEFT)) {
 }
 Object.assign(SHAPES, { FLL: SHAPES.LA, FRL: SHAPES.RA, RLL: SHAPES.LL, RRL: SHAPES.RL });
 const REAR_OF = { RTL:'LT', RTC:'CT', RTR:'RT' };
+const MIRROR_OF = { RT:'LT', RA:'LA', RL:'LL', RTR:'RTL', FRL:'LA', RRL:'LL' };
 let tab = 'data', openCrits = new Set();
 
 function inside([x, y], poly) {
@@ -375,25 +395,65 @@ function inside([x, y], poly) {
   return c;
 }
 
-// n circle centres on the densest grid that fits inside poly; memoized, layout depends only on (shape, n)
+// n circle centres spread evenly over the whole shape (k-means over points inside it), like a printed
+// record sheet; memoized, the layout depends only on (shape, n)
 const pipCache = {};
 function pipLayout(poly, n) {
   const key = poly.flat().join() + '|' + n;
   if (pipCache[key]) return pipCache[key];
+  if (!n) return pipCache[key] = { pts: [], r: 0 };
   const xs = poly.map(p => p[0]), ys = poly.map(p => p[1]);
   const [x0, x1, y0, y1] = [Math.min(...xs), Math.max(...xs), Math.min(...ys), Math.max(...ys)];
+  const cands = m => {  // points on a 2-unit grid at least m inside the outline
+    const out = [];
+    for (let y = y0; y <= y1; y += 2) for (let x = x0; x <= x1; x += 2)
+      if ([[0,0],[m,0],[-m,0],[0,m],[0,-m],[m*.7,m*.7],[-m*.7,m*.7],[m*.7,-m*.7],[-m*.7,-m*.7]]
+          .every(([dx, dy]) => inside([x + dx, y + dy], poly))) out.push([x, y]);
+    return out;
+  };
+  // dense part: the tightest grid that fits n is nearly full, so a tidy grid reads best
   for (let step = 16; step >= 3; step -= 0.25) {
-    const r = Math.min(step * 0.38, 6), m = r + 1.5, pts = [];
-    const cx = (x0 + x1) / 2, cy = (y0 + y1) / 2;
+    const gr = Math.min(step * 0.38, 6), m = gr + 1.5, g = [], cx = (x0 + x1) / 2, cy = (y0 + y1) / 2;
     const nx = Math.floor((x1 - x0) / 2 / step), ny = Math.floor((y1 - y0) / 2 / step);
     for (let j = -ny; j <= ny; j++) for (let i = -nx; i <= nx; i++) {
-      const p = [cx + i * step, cy + j * step];
+      const q = [cx + i * step, cy + j * step];
       if ([[0,0],[m,0],[-m,0],[0,m],[0,-m],[m*.7,m*.7],[-m*.7,m*.7],[m*.7,-m*.7],[-m*.7,-m*.7]]
-          .every(([dx, dy]) => inside([p[0] + dx, p[1] + dy], poly))) pts.push(p);
+          .every(([dx, dy]) => inside([q[0] + dx, q[1] + dy], poly))) g.push(q);
     }
-    if (pts.length >= n) return pipCache[key] = { pts: pts.slice(0, n), r };  // row order, like a printed sheet
+    if (g.length >= n) {
+      // ponytail: 80% fill threshold picked by eye; below it the spread layout looks better
+      if (n >= 0.8 * g.length) return pipCache[key] = { pts: g.slice(0, n), r: gr };
+      break;
+    }
   }
-  return pipCache[key] = { pts: [], r: 0 };
+  // sparse part: spread the pips over the whole shape
+  const rough = cands(2);
+  let r = Math.min(6, 0.4 * Math.sqrt(rough.length * 4 / n));  // circle size from the area each pip gets
+  let pts = cands(r + 1.5);
+  if (pts.length < n) pts = rough;
+  const d2 = (a, b) => (a[0] - b[0]) ** 2 + (a[1] - b[1]) ** 2;
+  // seed: point nearest the middle, then repeatedly the point farthest from all chosen
+  const mid = [pts.reduce((a, p) => a + p[0], 0) / pts.length, pts.reduce((a, p) => a + p[1], 0) / pts.length];
+  let c = [pts.reduce((b, p) => d2(p, mid) < d2(b, mid) ? p : b)];
+  const near = pts.map(p => d2(p, c[0]));
+  while (c.length < n) {
+    let f = 0; near.forEach((d, i) => { if (d > near[f]) f = i; });
+    c.push(pts[f]); pts.forEach((p, i) => near[i] = Math.min(near[i], d2(p, pts[f])));
+  }
+  for (let it = 0; it < 40; it++) {  // Lloyd relaxation: move each pip to the middle of the points it owns
+    const sum = c.map(() => [0, 0, 0]);
+    for (const p of pts) {
+      let b = 0; for (let k = 1; k < n; k++) if (d2(p, c[k]) < d2(p, c[b])) b = k;
+      sum[b][0] += p[0]; sum[b][1] += p[1]; sum[b][2]++;
+    }
+    c = c.map((q, k) => sum[k][2] ? [sum[k][0] / sum[k][2], sum[k][1] / sum[k][2]] : q);
+  }
+  c = c.map(q => inside(q, poly) ? q : pts.reduce((b, p) => d2(p, q) < d2(b, q) ? p : b));  // snap inside if a concave bend pushed it out
+  let minD = Infinity;
+  for (let i = 0; i < n; i++) for (let j = i + 1; j < n; j++) minD = Math.min(minD, Math.sqrt(d2(c[i], c[j])));
+  r = Math.min(r, 0.45 * minD);
+  c.sort((a, b) => a[1] - b[1] || a[0] - b[0]);  // damage fills from the top
+  return pipCache[key] = { pts: c, r };
 }
 
 const path = pts => pts.map(p => p.join(',')).join(' ');
@@ -405,7 +465,8 @@ function diagram(u, kind) {
     ${kind === 'armor' ? '<text x="180" y="458" text-anchor="middle" class="lbl">REAR</text>' : ''}
     ${keys.map(k => {
       const sh = SHAPES[k], loc = REAR_OF[k] || k, max = u.m[kind][k], now = u[kind][k];
-      const { pts, r } = pipLayout(sh.poly, max);
+      const src = MIRROR_OF[k], lay = pipLayout(SHAPES[src || k].poly, max), r = lay.r;
+      const pts = src ? lay.pts.map(([x, y]) => [360 - x, y]) : lay.pts;  // right side mirrors the left
       return `<g data-loc="${loc}" data-rear="${REAR_OF[k] ? 1 : 0}" class="part ${u.is[loc] === 0 ? 'dead' : ''}">
         <polygon points="${path(sh.poly)}"/>
         ${sh.deco ? `<polygon points="${path(sh.deco)}" class="${sh.visor ? 'visor' : ''}"/>` : ''}
@@ -419,17 +480,9 @@ function sheet() {
   const u = cur, m = u.m;
   header(m.name, roster, `<button id="undo" ${undo.length ? '' : 'disabled'}>↶</button>`);
   $('#undo').onclick = () => { const i = units.indexOf(cur); cur = units[i] = JSON.parse(undo.pop()); save(); sheet(); };
-  const heatFx = HEAT.filter(([t]) => u.heat >= t).map(([, e]) => e).join(', ');
   app.innerHTML = `
-    <div class="card">
-      <div class="dim"><span class="stat">${m.tons} t</span><span class="stat">MP ${m.walk}/${m.run}/${m.jump}</span><span class="stat">${esc(m.hs)}</span></div>
-      <div class="row" style="margin-top:6px"><span class="grow">Heat ${heatFx ? `<div class="dim heat-hot">${heatFx}</div>` : ''}</span>
-        <button data-heat="-1">−</button><span class="big ${u.heat >= 5 ? 'heat-hot' : ''}">${u.heat}</span><button data-heat="1">+</button></div>
-      <div class="row" style="margin-top:8px"><span class="grow">Pilot <span class="dim">${u.pilot ? CONSCIOUS[u.pilot] : ''}</span></span>
-        <div class="pips">${[1,2,3,4,5,6].map(i => `<div class="pip ${u.pilot >= i ? 'on' : ''}" data-pilot="${i}">${CONSCIOUS[i] === 'dead' ? '☠' : CONSCIOUS[i]}</div>`).join('')}</div></div>
-    </div>
     ${tab !== 'data' ? `<div class="card">${diagram(u, tab === 'armor' ? 'armor' : 'is')}
-      <div class="dim" style="text-align:center">Tap: −1 · Hold and circle: more</div></div>` : ''}
+      <div class="dim" style="text-align:center">Tap: −1 · Hold and circle: ↻ damage, ↺ restore</div></div>` : ''}
     ${tab === 'data' ? mechData(u) : ''}
     ${tab === 'is' ? ORDER.filter(l => l in m.is).map(l => critList(u, l)).join('') : ''}
     <nav class="tabs">${[['data', 'Mech Data'], ['armor', 'Armor'], ['is', 'Internal']].map(([k, t]) => `<button data-tab="${k}" class="${tab === k ? 'on' : ''}">${t}</button>`).join('')}</nav>`;
@@ -448,20 +501,37 @@ function mechData(u) {
     ammo.set(s.n, [a[0] + u.ammo[l + i], a[1] + (s.ammo ?? 0)]);
   });
   const kv = (k, v) => `<dt>${k}</dt><dd>${esc(v === '' || v == null ? '—' : v)}</dd>`;
-  return `<div class="card">
+  const sinks = parseInt(m.hs) || 0, cap = sinks * (/double|laser/i.test(m.hs) ? 2 : 1);
+  return `<div class="card"><h2>Warrior Data</h2>
+    <label class="field">Name <input data-field="pilotName" value="${esc(u.pilotName || '')}" placeholder="MechWarrior" autocomplete="off"></label>
+    <div class="cols" style="grid-template-columns:1fr 1fr">
+      <label class="field">Gunnery <input data-field="gunnery" type="number" inputmode="numeric" min="0" max="8" value="${u.gunnery ?? 4}"></label>
+      <label class="field">Piloting <input data-field="piloting" type="number" inputmode="numeric" min="0" max="8" value="${u.piloting ?? 5}"></label>
+    </div>
+    <div class="row" style="margin-top:8px"><span class="grow"><b>Hits Taken</b> <span class="dim">${u.pilot ? 'consciousness ' + CONSCIOUS[u.pilot] : ''}</span></span></div>
+    <div class="pips" style="margin-top:6px">${[1,2,3,4,5,6].map(i => `<div class="pip ${u.pilot >= i ? 'on' : ''}" data-pilot="${i}">${CONSCIOUS[i] === 'dead' ? '☠' : CONSCIOUS[i]}</div>`).join('')}</div>
+  </div>
+  <div class="card"><h2>'Mech Data</h2>
     <div class="type"><b>Type:</b> ${esc(m.name)}</div>
     <div class="cols">
       <dl><dt class="h">Movement Points</dt>${kv('Walking', m.walk)}${kv('Running', m.run)}${kv('Jumping', m.jump)}</dl>
       <dl>${kv('Tonnage', m.tons)}${kv('Tech Base', m.tech)}${kv('Rules Level', m.rules)}${kv('Role', m.role)}</dl>
     </div>
-    <dl>${kv('Engine', m.engine.replace(/ Engine$/, ''))}${kv('Heat Sinks', m.hs)}</dl>
+    <dl>${kv('Engine Type', m.engine.replace(/ Engine$/, ''))}</dl>
   </div>
-  <div class="card"><b>Weapons &amp; Equipment Inventory</b>
+  <div class="card"><h2>Weapons &amp; Equipment Inventory</h2>
     <table class="weap" style="margin-top:6px"><thead><tr><th>Qty</th><th>Type</th><th>Loc</th><th>Ht</th><th>Dmg</th><th>Min</th><th>S</th><th>M</th><th>L</th></tr></thead>
       <tbody>${weaponRows(m) || '<tr><td colspan="9" class="dim">None</td></tr>'}</tbody></table>
     ${ammo.size ? `<div style="margin-top:10px"><b>Ammo</b>${[...ammo].map(([n, [now, full]]) =>
       `<div class="row dim"><span class="grow">${esc(n)}</span><span class="${now < full ? 'heat-hot' : ''}">${now}/${full}</span></div>`).join('')}</div>` : ''}
     <div class="dim" style="margin-top:8px">Ht — heat, Dmg — damage, Min/S/M/L — range in hexes. Spend ammo on the Internal tab.</div>
+  </div>
+  <div class="card"><h2>Heat</h2>
+    <dl>${kv('Heat Sinks', m.hs)}${kv('Dissipation', cap + ' per turn')}</dl>
+    <div class="row"><span class="grow"><b>Heat Level</b></span>
+      <button data-heat="-1">−</button><span class="big ${u.heat >= 5 ? 'heat-hot' : ''}">${u.heat}</span><button data-heat="1">+</button></div>
+    <button data-cool="${cap}" style="width:100%;margin-top:8px" ${u.heat ? '' : 'disabled'}>End of turn: dissipate −${cap}</button>
+    <div class="scale">${HEAT.map(([t, e]) => `<div class="${u.heat >= t ? 'on' : ''}"><b>${t}</b><span>${e}</span></div>`).join('')}</div>
   </div>`;
 }
 
@@ -481,6 +551,8 @@ function critList(u, l) {
 function bind(root) {
   const u = cur;
   root.querySelectorAll('[data-heat]').forEach(b => b.onclick = () => change(() => u.heat = Math.max(0, u.heat + +b.dataset.heat)));
+  root.querySelectorAll('[data-cool]').forEach(b => b.onclick = () => change(() => u.heat = Math.max(0, u.heat - +b.dataset.cool)));
+  root.querySelectorAll('[data-field]').forEach(i => i.onchange = () => { u[i.dataset.field] = i.type === 'number' ? +i.value : i.value.trim(); save(); });
   root.querySelectorAll('[data-pilot]').forEach(b => b.onclick = () => change(() => u.pilot = u.pilot == b.dataset.pilot ? b.dataset.pilot - 1 : +b.dataset.pilot));
   root.querySelectorAll('[data-slot]').forEach(el => el.onclick = e => {
     if (e.target.tagName === 'BUTTON') return;
@@ -495,7 +567,7 @@ function bind(root) {
 }
 
 // Zone input: tap = 1 damage; hold = rotary dial, clockwise +1 per STEP degrees, release to apply.
-const HOLD_MS = 350, STEP = 30, DIAL_R = 80;
+const HOLD_MS = 350, STEP = 360, DIAL_R = 80;  // STEP: degrees per point; DIAL_R in SVG units
 let dialOn = false;
 document.addEventListener('touchmove', e => { if (dialOn) e.preventDefault(); }, { passive: false });  // no scrolling while dialing
 
@@ -520,7 +592,7 @@ function zoneGestures(svg) {
       clearTimeout(timer);
       removeEventListener('pointermove', move); removeEventListener('pointerup', up); removeEventListener('pointercancel', cancel);
       const n = dial ? dial.close() : 1;
-      if (apply && n > 0) hitZone(loc, rear, n);
+      if (apply && n) hitZone(loc, rear, n);
     };
     const up = () => end(true), cancel = () => end(false);
     addEventListener('pointermove', move); addEventListener('pointerup', up); addEventListener('pointercancel', cancel);
@@ -532,18 +604,20 @@ function openDial(x, y, loc, rear) {
   const cx = Math.min(Math.max(x, DIAL_R + 16), innerWidth - DIAL_R - 16);
   const cy = Math.min(Math.max(y, DIAL_R + 16), innerHeight - DIAL_R - 16);
   const key = internal ? loc : rear ? REAR[loc] : loc, kind = internal ? 'is' : 'armor';
-  let total = 0, last = null, value = 1;
+  let total = 0, last = null, start = null, value = 0;  // >0 damage, <0 restore
+  // ponytail: clamped to this zone alone, so the dial never carries damage into the next location
+  const hi = cur[kind][key], lo = cur[kind][key] - cur.m[kind][key];
   const draw = () => {
     const after = structuredClone(cur);
     applyDamage(after, loc, value, rear, internal);
-    const turn = ((total % 360) + 360) % 360, a = (last ?? -90) * Math.PI / 180;
+    const turn = Math.abs(total) % 360, a = ((start ?? -90) + total) * Math.PI / 180;  // knob sits at the arc's end
     el.innerHTML = `<svg style="left:${cx}px;top:${cy}px" viewBox="-100 -100 200 200">
       <circle r="${DIAL_R}" class="ring"/>
-      <circle r="${DIAL_R}" class="arc" stroke-dasharray="${value ? turn / 360 * C : 0} ${C}" transform="rotate(-90)"/>
+      <circle r="${DIAL_R}" class="arc ${value < 0 ? 'heal' : ''}" stroke-dasharray="${value ? turn / 360 * C : 0} ${C}" transform="rotate(${start ?? -90}) scale(1 ${total < 0 ? -1 : 1})"/>
       <circle cx="${DIAL_R * Math.cos(a)}" cy="${DIAL_R * Math.sin(a)}" r="9" class="knob"/>
       <text y="-34" class="cap">${key}${rear ? ' rear' : ''} ${internal ? 'structure' : 'armor'}</text>
-      <text y="16" class="num">${value || '✕'}</text>
-      <text y="42" class="cap">${value ? `${cur[kind][key]} → ${after[kind][key]}` : 'release to cancel'}</text></svg>`;
+      <text y="16" class="num ${value < 0 ? 'heal' : value ? 'hurt' : ''}">${value > 0 ? '−' + value : value < 0 ? '+' + -value : '0'}</text>
+      <text y="42" class="cap">${value ? `${cur[kind][key]} → ${after[kind][key]}` : '↻ damage · ↺ restore'}</text></svg>`;
   };
   dialOn = true; el.classList.add('on'); navigator.vibrate?.(10); draw();
   return {
@@ -551,8 +625,10 @@ function openDial(x, y, loc, rear) {
       if (Math.hypot(px - cx, py - cy) < 20) return;  // too close to the centre for a stable angle
       const ang = Math.atan2(py - cy, px - cx) * 180 / Math.PI;
       if (last !== null) total += ((ang - last + 540) % 360) - 180;
+      else start = ang;  // the arc grows from where the finger began
       last = ang;
-      const v = Math.max(0, 1 + Math.trunc(total / STEP));
+      total = Math.min(Math.max(total, (lo - 0.99) * STEP), (hi + 0.99) * STEP);  // stop at the ends, reverse instantly
+      const v = Math.trunc(total / STEP);
       if (v !== value) { value = v; navigator.vibrate?.(5); }
       draw();
     },
