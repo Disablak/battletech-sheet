@@ -37,14 +37,19 @@
   .part circle { fill:var(--bg); stroke:var(--fg); stroke-width:1.1; }
   .part circle.lost { fill:var(--bad); stroke:var(--bad); }
   .part.dead polygon { fill:#e5484d22; stroke:var(--bad); }
+  .part.sel polygon { stroke:var(--acc); stroke-width:4; }
   .lbl { font-size:11px; font-weight:600; fill:var(--dim); }
   .hurt { fill:var(--bad); }
   nav.tabs { position:fixed; left:0; right:0; bottom:0; z-index:5; display:flex; gap:8px; padding:8px 10px calc(8px + env(safe-area-inset-bottom)); background:var(--bg); border-top:1px solid var(--line); }
-  nav.tabs button { flex:1; }
+  nav.tabs button { flex:1; white-space:nowrap; padding-left:2px; padding-right:2px; font-size:15px; }
   nav.tabs button.on { background:var(--acc); color:#000; border-color:var(--acc); font-weight:600; }
   main { padding-bottom:80px !important; }
   summary { min-height:32px; display:flex; align-items:center; gap:6px; cursor:pointer; }
   .diagram { -webkit-user-select:none; user-select:none; -webkit-touch-callout:none; }
+  .backdrop { position:fixed; inset:0; z-index:10; background:#0009; }
+  #critloc { position:fixed; left:0; right:0; bottom:0; z-index:11; max-height:80vh; overflow-y:auto; margin:0;
+    border-radius:16px 16px 0 0; padding-bottom:calc(14px + env(safe-area-inset-bottom)); }
+  #critloc .row { position:sticky; top:-10px; z-index:1; background:var(--card); margin:-10px 0 0; padding:10px 0 6px; }
   #dial { position:fixed; inset:0; z-index:20; background:#000a; display:none; touch-action:none; }
   #dial.on { display:block; }
   #dial svg { position:absolute; width:150px; height:150px; transform:translate(-50%,-50%); overflow:visible; }
@@ -61,6 +66,13 @@
   .slot.hit { text-decoration:line-through; color:var(--bad); border-color:var(--bad); }
   tr.dead td { text-decoration:line-through; color:var(--bad); }
   .slot.empty { color:var(--dim); }
+  .slot.inert { color:var(--dim); }  /* structure/armor/CASE: cannot take a crit */
+  .slot.crit { font-weight:600; }
+  .slot.multi { box-shadow:inset 3px 0 var(--acc); }  /* multi-slot weapon bracket */
+  .blk { color:var(--dim); font-size:13px; margin:8px 0 2px; }
+  .boxes { display:grid; grid-template-columns:auto auto; gap:6px 10px; align-items:center; justify-content:start; }
+  .boxes i { display:inline-block; width:16px; height:16px; margin-right:4px; border-radius:50%; border:2px solid var(--dim); vertical-align:middle; }
+  .boxes i.on { background:var(--bad); border-color:var(--bad); }
   .slot .n { flex:1; }
   .slot button { min-height:34px; min-width:38px; }
   .pips { display:flex; gap:6px; }
@@ -340,7 +352,7 @@ function pct(u) {
 }
 
 function roster() {
-  cur = null; undo = [];
+  cur = null; undo = []; critLoc = null;
   header('Mech Tracker', null);
   app.innerHTML = `<div class="list">${units.map((u, i) => `
     <div class="card" data-i="${i}">
@@ -400,7 +412,7 @@ for (const [k, v] of Object.entries(LEFT)) {
 Object.assign(SHAPES, { FLL: SHAPES.LA, FRL: SHAPES.RA, RLL: SHAPES.LL, RRL: SHAPES.RL });
 const REAR_OF = { RTL:'LT', RTC:'CT', RTR:'RT' };
 const MIRROR_OF = { RT:'LT', RA:'LA', RL:'LL', RTR:'RTL', FRL:'LA', RRL:'LL' };
-let tab = 'data', openCrits = new Set();
+let tab = 'data', critLoc = null;  // critLoc: location picked on the Crits tab
 
 function inside([x, y], poly) {
   let c = false;
@@ -474,7 +486,7 @@ function pipLayout(poly, n) {
 
 const path = pts => pts.map(p => p.join(',')).join(' ');
 
-function diagram(u, kind) {
+function diagram(u, kind, sel, pips = true) {
   const keys = Object.keys(u.m[kind]).filter(k => SHAPES[k]);
   const h = kind === 'armor' ? 582 : 450;
   return `<svg class="diagram" viewBox="0 0 360 ${h}">
@@ -483,11 +495,11 @@ function diagram(u, kind) {
       const sh = SHAPES[k], loc = REAR_OF[k] || k, max = u.m[kind][k], now = u[kind][k];
       const src = MIRROR_OF[k], lay = pipLayout(SHAPES[src || k].poly, max), r = lay.r;
       const pts = src ? lay.pts.map(([x, y]) => [360 - x, y]) : lay.pts;  // right side mirrors the left
-      return `<g data-loc="${loc}" data-rear="${REAR_OF[k] ? 1 : 0}" class="part ${u.is[loc] === 0 ? 'dead' : ''}">
+      return `<g data-loc="${loc}" data-rear="${REAR_OF[k] ? 1 : 0}" class="part ${u.is[loc] === 0 ? 'dead' : ''} ${loc === sel ? 'sel' : ''}">
         <polygon points="${path(sh.poly)}"/>
         ${sh.deco ? `<polygon points="${path(sh.deco)}" class="${sh.visor ? 'visor' : ''}"/>` : ''}
-        ${pts.map(([x, y], i) => `<circle cx="${x.toFixed(1)}" cy="${y.toFixed(1)}" r="${r}" class="${i < max - now ? 'lost' : ''}"/>`).join('')}
-        <text x="${sh.lbl[0]}" y="${sh.lbl[1]}" text-anchor="middle" class="lbl">${k} <tspan class="${now < max ? 'hurt' : ''}">(${now}/${max})</tspan></text>
+        ${!pips ? '' : pts.map(([x, y], i) => `<circle cx="${x.toFixed(1)}" cy="${y.toFixed(1)}" r="${r}" class="${i < max - now ? 'lost' : ''}"/>`).join('')}
+        <text x="${sh.lbl[0]}" y="${sh.lbl[1]}" text-anchor="middle" class="lbl">${k}${pips ? ` <tspan class="${now < max ? 'hurt' : ''}">(${now}/${max})</tspan>` : ''}</text>
       </g>`;
     }).join('')}</svg>`;
 }
@@ -496,17 +508,26 @@ function sheet() {
   const u = cur, m = u.m;
   header(m.name, roster, `<button id="undo" ${undo.length ? '' : 'disabled'}>↶</button>`);
   $('#undo').onclick = () => { const i = units.indexOf(cur); cur = units[i] = JSON.parse(undo.pop()); save(); sheet(); };
+  const popTop = $('#critloc')?.scrollTop;  // keep the pop-up's scroll when a slot tap re-renders
   app.innerHTML = `
-    ${tab !== 'data' ? `<div class="card">${diagram(u, tab === 'armor' ? 'armor' : 'is')}
+    ${tab === 'armor' || tab === 'is' ? `<div class="card">${diagram(u, tab === 'armor' ? 'armor' : 'is')}
       <div class="dim" style="text-align:center">Tap: −1 · Hold and circle: ↻ damage, ↺ restore</div></div>` : ''}
     ${tab === 'data' ? mechData(u) : ''}
-    ${tab === 'is' ? ORDER.filter(l => l in m.is).map(l => critList(u, l)).join('') : ''}
-    <nav class="tabs">${[['data', 'Mech Data'], ['armor', 'Armor'], ['is', 'Internal']].map(([k, t]) => `<button data-tab="${k}" class="${tab === k ? 'on' : ''}">${t}</button>`).join('')}</nav>`;
+    ${tab === 'crit' ? critTable(u) : ''}
+    <nav class="tabs">${[['data', 'Mech Data'], ['armor', 'Armor'], ['is', 'Internal'], ['crit', 'Crits']].map(([k, t]) => `<button data-tab="${k}" class="${tab === k ? 'on' : ''}">${t}</button>`).join('')}</nav>`;
 
   bind(app);
-  app.querySelectorAll('[data-tab]').forEach(b => b.onclick = () => { tab = b.dataset.tab; sheet(); });
-  app.querySelectorAll('details[data-crits]').forEach(d => d.ontoggle = () => d.open ? openCrits.add(d.dataset.crits) : openCrits.delete(d.dataset.crits));
-  if (tab !== 'data') zoneGestures(app.querySelector('.diagram'));
+  app.querySelectorAll('[data-tab]').forEach(b => b.onclick = () => { tab = b.dataset.tab; critLoc = null; sheet(); });
+  if (tab === 'armor' || tab === 'is') zoneGestures(app.querySelector('.diagram'));
+  if (tab === 'crit') app.querySelector('.diagram').onclick = e => {
+    const g = e.target.closest('[data-loc]');
+    if (!g) return;
+    critLoc = g.dataset.loc; sheet();
+  };
+  if ($('#critloc')) {
+    $('#critloc').scrollTop = popTop ?? 0;
+    app.querySelectorAll('[data-close]').forEach(el => el.onclick = () => { critLoc = null; sheet(); });
+  }
 }
 
 function mechData(u) {
@@ -539,7 +560,7 @@ function mechData(u) {
       <tbody>${weaponRows(u) || '<tr><td colspan="9" class="dim">None</td></tr>'}</tbody></table>
     ${ammo.size ? `<div style="margin-top:10px"><b>Ammo</b>${[...ammo].map(([n, [now, full]]) =>
       `<div class="row dim"><span class="grow">${esc(n)}</span><span class="${now < full ? 'heat-hot' : ''}">${now}/${full}</span></div>`).join('')}</div>` : ''}
-    <div class="dim" style="margin-top:8px">Ht — heat, Dmg — damage, Min/S/M/L — range in hexes. Spend ammo on the Internal tab.</div>
+    <div class="dim" style="margin-top:8px">Ht — heat, Dmg — damage, Min/S/M/L — range in hexes. Spend ammo on the Crits tab.</div>
   </div>
   <div class="card"><h2>Heat</h2>
     <dl>${kv('Heat Sinks', m.hs)}${kv('Dissipation', cap + ' per turn')}</dl>
@@ -550,17 +571,41 @@ function mechData(u) {
   </div>`;
 }
 
-function critList(u, l) {
-  const hits = u.hits[l] || [], n = hits.filter(Boolean).length;
-  return `<details class="card" data-crits="${l}" ${openCrits.has(l) ? 'open' : ''}>
-    <summary><b>${LOC_NAMES[l]}</b> <span class="dim">${l}</span> ${n ? `<span style="color:var(--bad)">· ${n} crit${n > 1 ? 's' : ''}</span>` : ''}</summary>
-    <div class="slots">${(u.m.slots[l] || []).map((s, i) => {
-      const name = s && s.n ? s.n : s, k = l + i;
-      return `<div class="slot ${hits[i] ? 'hit' : ''} ${s ? '' : 'empty'}" data-slot="${l}:${i}">
-        <span class="dim">${i + 1}</span><span class="n">${esc(name || '— empty —')}</span>
-        ${s && s.n ? `<button data-ammo="${k}:-1">−</button><button data-ammo="${k}:set">${u.ammo[k]}</button>` : ''}
-      </div>`;
-    }).join('')}</div></details>`;
+// Critical Hit Table tab, laid out like the record sheet: head and legs 6 slots, other locations
+// two blocks of 6 ("1-3" / "4-6", picked by the first die). Empty slots read "Roll Again".
+const SIX = /^(HD|LL|RL|FLL|FRL|RLL|RRL)$/;
+// ponytail: name match for slots that cannot take critical damage (structure, armor, CASE, TSM)
+const INERT = /Endo|Ferro|CASE|TSM|Triple Strength|Stealth|Reactive|Reflective|Hardened|Lamellor|Composite|Reinforced|Ballistic|Anti-Penetrative|Impact-Resistant|Heat-Dissipating/i;
+const BOXES = [['Engine Hits', /Engine/, 3], ['Gyro Hits', /Gyro/, 2], ['Sensor Hits', /^Sensors$/, 2], ['Life Support', /^Life Support$/, 1]];
+
+function critTable(u) {
+  const m = u.m, name = s => s && s.n ? s.n : s;
+  const multi = new Set();  // "LA:4" slots of weapons that span 2+ slots in one location
+  for (const ws of Object.values(m.wcrit || {})) for (const sl of ws)
+    for (const [l, i] of sl) if (sl.filter(([l2]) => l2 === l).length > 1) multi.add(l + ':' + i);
+  const count = rx => Object.entries(m.slots).reduce((n, [l, sl]) => n + sl.filter((s, i) => u.hits[l]?.[i] && rx.test(name(s))).length, 0);
+  const row = (l, i) => {
+    const s = (m.slots[l] || [])[i], k = l + i, hit = u.hits[l]?.[i], inert = s && INERT.test(name(s));
+    if (!s) return `<div class="slot empty"><span class="dim">${i % 6 + 1}</span><span class="n">Roll Again</span></div>`;
+    return `<div class="slot ${hit ? 'hit' : ''} ${inert ? 'inert' : 'crit'} ${multi.has(l + ':' + i) ? 'multi' : ''}" ${inert ? '' : `data-slot="${l}:${i}"`}>
+      <span class="dim">${i % 6 + 1}</span><span class="n">${esc(name(s))}</span>
+      ${s.n ? `<button data-ammo="${k}:-1">−</button><button data-ammo="${k}:set">${u.ammo[k]}</button>` : ''}
+    </div>`;
+  };
+  const l = critLoc in m.is ? critLoc : null, size = SIX.test(l) ? 6 : 12, idx = [...Array(size).keys()];
+  const n = l ? (u.hits[l] || []).filter(Boolean).length : 0;
+  return `<div class="card">${diagram(u, 'is', l, false)}<div class="dim" style="text-align:center">Tap a location to see its critical slots</div></div>
+  ${l ? `<div class="backdrop" data-close></div><div class="card" id="critloc">
+    <div class="row"><span class="grow"><b>${LOC_NAMES[l]}</b> <span class="dim">${l}</span> ${n ? `<span style="color:var(--bad)">· ${n} crit${n > 1 ? 's' : ''}</span>` : ''}</span>
+      <button data-close aria-label="Close">✕</button></div>
+    ${size === 6 ? `<div class="slots">${idx.map(i => row(l, i)).join('')}</div>`
+      : `<div class="blk">1–3</div><div class="slots">${idx.slice(0, 6).map(i => row(l, i)).join('')}</div>
+         <div class="blk">4–6</div><div class="slots">${idx.slice(6).map(i => row(l, i)).join('')}</div>`}
+  </div>` : ''}
+  <div class="card"><div class="boxes">${BOXES.map(([t, rx, max]) => { const n = count(rx);
+      return `<b>${t}</b><span>${Array.from({ length: max }, (_, i) => `<i class="${i < n ? 'on' : ''}"></i>`).join('')}</span>`; }).join('')}</div>
+    <table class="weap" style="margin-top:10px"><thead><tr><th>Roll</th><th>Critical Hit Chance</th></tr></thead>
+      <tbody><tr><td>2–7</td><td>0</td></tr><tr><td>8–9</td><td>1</td></tr><tr><td>10–11</td><td>2</td></tr><tr><td>12</td><td>3 / Limb Blown Off</td></tr></tbody></table></div>`;
 }
 
 function bind(root) {

@@ -17,7 +17,7 @@ A phone-first record sheet for tracking 'Mech damage during a game of Classic Ba
   - **Tap** a zone to remove 1 point.
   - **Press and hold** to open a dial. Each full turn clockwise removes a point, and each full turn counter-clockwise restores one. A preview shows the result, and letting go at 0 cancels. The dial is limited to what the zone can lose or regain.
   - On the Armor tab, hits only take that zone's armor. On the Internal tab, structure damage carries inward once a location is destroyed (arm/leg → side torso → center torso).
-- **Critical hits and ammo:** collapsible lists of crit slots for each location on the Internal tab. Tap a slot to mark it hit, and spend or set shots per ammo bin.
+- **Crits tab:** tap a location on the diagram to open its part of the Critical Hit Table, laid out like the record sheet. The head and legs have 6 slots; other locations have two blocks of 6 ("1–3" and "4–6"), with "Roll Again" in empty slots and a bracket on multi-slot weapons. Tap a slot to mark it hit; slots that can't take crits (Endo Steel, Ferro-Fibrous, CASE and similar) are dimmed and can't be tapped. Engine, Gyro, Sensor and Life Support hits fill in from slot hits. Spend or set shots per ammo bin. A weapon with a hit slot, or in a destroyed location, is crossed out in the inventory.
 - **Undo** for up to 50 steps per 'Mech.
 - **Quads** are supported, with front legs drawn in the arm positions.
 
