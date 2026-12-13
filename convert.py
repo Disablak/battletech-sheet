@@ -1,6 +1,7 @@
 """Convert MegaMek .mtf files into mechs.json.
 
-Usage: python3 convert.py <path-to-mm-data>/data/mekfiles/meks
+Usage: python3 convert.py <path-to-mm-data>/data/mekfiles/meks [bv.tsv]
+bv.tsv: "relative/path.mtf<TAB>BV" lines from BvDump.java (optional).
 Data: MegaMek Data, CC BY-NC-SA 4.0 (non-commercial use only).
 """
 import json, math, re, sys
@@ -111,11 +112,14 @@ def convert(kv, slots, weapons):
     }
 
 
-def main(src):
+def main(src, bv_path=None):
+    bv = dict(l.split("\t") for l in Path(bv_path).read_text().splitlines()) if bv_path else {}
     mechs = []
     for p in sorted(Path(src).rglob("*.mtf")):
         m = convert(*parse(p))
         if m:
+            if str(p.relative_to(src)) in bv:
+                m["bv"] = int(bv[str(p.relative_to(src))])
             mechs.append(m)
     mechs.sort(key=lambda m: m["name"])
     out = Path(__file__).with_name("mechs.json")
@@ -136,4 +140,4 @@ def selftest():
 
 if __name__ == "__main__":
     selftest()
-    main(sys.argv[1])
+    main(*sys.argv[1:3])
