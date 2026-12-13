@@ -99,6 +99,15 @@ const HEAT = [[30,'auto shutdown'],[28,'ammo explosion 8+'],[26,'shutdown 10+'],
   [23,'ammo explosion 6+'],[22,'shutdown 8+'],[20,'−4 MP'],[19,'ammo explosion 4+'],[18,'shutdown 6+'],[17,'+3 to-hit'],
   [15,'−3 MP'],[14,'shutdown 4+'],[13,'+2 to-hit'],[10,'−2 MP'],[8,'+1 to-hit'],[5,'−1 MP']];
 const CONSCIOUS = ['', '3+', '5+', '7+', '10+', '11+', 'dead'];
+// BV skill multiplier [gunnery][piloting], 0-8; same table as MegaMek's BVCalculator.bvSkillMultiplier
+const BV_SKILL = [[2.42,2.31,2.21,2.1,1.93,1.75,1.68,1.59,1.5],[2.21,2.11,2.02,1.92,1.76,1.6,1.54,1.46,1.38],
+  [1.93,1.85,1.76,1.68,1.54,1.4,1.35,1.28,1.21],[1.66,1.58,1.51,1.44,1.32,1.2,1.16,1.1,1.04],
+  [1.38,1.32,1.26,1.2,1.1,1,0.95,0.9,0.85],[1.31,1.19,1.13,1.08,0.99,0.9,0.86,0.81,0.77],
+  [1.24,1.12,1.07,1.02,0.94,0.85,0.81,0.77,0.72],[1.17,1.06,1.01,0.96,0.88,0.8,0.76,0.72,0.68],
+  [1.1,0.99,0.95,0.9,0.83,0.75,0.71,0.68,0.64]];
+const sk = v => Math.min(8, Math.max(0, Math.round(v)));
+const bvText = u => u.m.bv ? (Math.round(u.m.bv * BV_SKILL[sk(u.gunnery ?? 4)][sk(u.piloting ?? 5)]) +
+  (sk(u.gunnery ?? 4) === 4 && sk(u.piloting ?? 5) === 5 ? '' : ` (base ${u.m.bv})`)) : '—';
 const LOC_CODE = { 'Head':'HD', 'Center Torso':'CT', 'Left Torso':'LT', 'Right Torso':'RT', 'Left Arm':'LA', 'Right Arm':'RA',
   'Left Leg':'LL', 'Right Leg':'RL', 'Front Left Leg':'FLL', 'Front Right Leg':'FRL', 'Rear Left Leg':'RLL', 'Rear Right Leg':'RRL' };
 
@@ -517,7 +526,7 @@ function mechData(u) {
       <dl><dt class="h">Movement Points</dt>${kv('Walking', m.walk)}${kv('Running', m.run)}${kv('Jumping', m.jump)}</dl>
       <dl>${kv('Tonnage', m.tons)}${kv('Tech Base', m.tech)}${kv('Rules Level', m.rules)}${kv('Role', m.role)}</dl>
     </div>
-    <dl>${kv('Engine Type', m.engine.replace(/ Engine$/, ''))}</dl>
+    <dl>${kv('Engine Type', m.engine.replace(/ Engine$/, ''))}<dt>Battle Value</dt><dd id="bv">${bvText(u)}</dd></dl>
   </div>
   <div class="card"><h2>Weapons &amp; Equipment Inventory</h2>
     <table class="weap" style="margin-top:6px"><thead><tr><th>Qty</th><th>Type</th><th>Loc</th><th>Ht</th><th>Dmg</th><th>Min</th><th>S</th><th>M</th><th>L</th></tr></thead>
@@ -552,7 +561,7 @@ function bind(root) {
   const u = cur;
   root.querySelectorAll('[data-heat]').forEach(b => b.onclick = () => change(() => u.heat = Math.max(0, u.heat + +b.dataset.heat)));
   root.querySelectorAll('[data-cool]').forEach(b => b.onclick = () => change(() => u.heat = Math.max(0, u.heat - +b.dataset.cool)));
-  root.querySelectorAll('[data-field]').forEach(i => i.onchange = () => { u[i.dataset.field] = i.type === 'number' ? +i.value : i.value.trim(); save(); });
+  root.querySelectorAll('[data-field]').forEach(i => i.onchange = () => { u[i.dataset.field] = i.type === 'number' ? +i.value : i.value.trim(); save(); const bv = $('#bv'); if (bv) bv.textContent = bvText(u); });
   root.querySelectorAll('[data-pilot]').forEach(b => b.onclick = () => change(() => u.pilot = u.pilot == b.dataset.pilot ? b.dataset.pilot - 1 : +b.dataset.pilot));
   root.querySelectorAll('[data-slot]').forEach(el => el.onclick = e => {
     if (e.target.tagName === 'BUTTON') return;
