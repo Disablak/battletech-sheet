@@ -10,6 +10,8 @@ LOCS = {"Head": "HD", "Center Torso": "CT", "Left Torso": "LT", "Right Torso": "
         "Left Arm": "LA", "Right Arm": "RA", "Left Leg": "LL", "Right Leg": "RL",
         "Front Left Leg": "FLL", "Front Right Leg": "FRL", "Rear Left Leg": "RLL", "Rear Right Leg": "RRL"}
 
+RULES = {"1": "Introductory", "2": "Standard", "3": "Advanced", "4": "Experimental", "5": "Unofficial"}
+
 # tonnage: (CT, side torso, arm, leg) internal structure; head is always 3
 IS = {10: (4, 3, 1, 2), 15: (5, 4, 2, 3), 20: (6, 5, 3, 4), 25: (8, 6, 4, 6), 30: (10, 7, 5, 7),
       35: (11, 8, 6, 8), 40: (12, 10, 6, 10), 45: (14, 11, 7, 11), 50: (16, 12, 8, 12),
@@ -104,6 +106,7 @@ def convert(kv, slots, weapons):
         "tons": tons, "tech": kv.get("techbase", ""), "cfg": cfg, "year": kv.get("era", ""),
         "walk": walk, "run": math.ceil(walk * 1.5), "jump": int(kv.get("jump mp", 0)),
         "hs": kv.get("heat sinks", ""), "engine": kv.get("engine", ""),
+        "rules": RULES.get(kv.get("rules level", ""), ""), "role": kv.get("role", "").replace("None", ""),
         "armor": armor, "is": internal(tons, quad), "slots": slots, "weapons": weapons,
     }
 
